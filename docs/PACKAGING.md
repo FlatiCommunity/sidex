@@ -69,11 +69,11 @@ Builds are unsigned by default. The following optional credentials enable signin
 
 Empty optional variables are removed before launching Tauri. Incomplete credential groups cause a clear error. Tauri imports an Apple certificate only when one is configured. The release helper first signs a temporary challenge and verifies it against the configured updater public key, then verifies every produced updater signature using Ed25519 and BLAKE2b before collecting assets. This turns Tauri's key-mismatch warning into a failed release build. Private keys and passwords are never written to generated configuration or printed by the helper.
 
-Without an updater key pair, updater artifact generation is disabled. Release configuration replaces the upstream public key and leaves update endpoints empty; an update feed must be configured separately when the fork maintainer is ready to serve signed updates. `src-tauri/tauri.release.conf.json` also defaults to unsigned output for direct local use. Apple code signing and updater signing are separate features, and enabling one does not imply the other. No signed platform installer or notarized application has been produced as part of this change.
+Without an updater key pair, updater artifact generation is disabled. Release configuration uses the fork's public key and leaves update endpoints empty; an update feed must be configured separately to serve signed updates. `src-tauri/tauri.release.conf.json` also defaults to unsigned output for direct local use. Apple code signing and updater signing are separate features.
 
 Artifact filenames include the matrix architecture, for example `macos-arm64--SideX.app.tar.gz`, so parallel macOS jobs cannot overwrite each other. Collection includes both Debian and RPM packages and uses the current Tauri v2 signature filenames. Each target includes a checksum list and an artifact inventory. The package-manifest generator below accepts these prefixed filenames as well as original Tauri filenames.
 
-After every build succeeds, the workflow creates or updates a **draft** GitHub Release in the current repository. An existing tag must point to the workflow's commit, including when the tag is annotated. The workflow refuses to modify an already published release and does not mark a draft as the latest release. Publishing a draft remains a separate maintainer action. This workflow has been validated through helper tests and a real local Tauri signature fixture; it has not been dispatched during this work.
+After every build succeeds, the workflow creates or updates a **draft** GitHub Release in the current repository. An existing tag must point to the workflow's commit, including when the tag is annotated. The workflow refuses to modify an already published release and does not mark a draft as the latest release. Publishing a draft remains a separate maintainer action.
 
 ## Generate package-manager manifests
 
@@ -93,7 +93,7 @@ The output contains:
 - A Flatpak manifest for each Debian package, plus a local manifest that consumes the artifact before a GitHub release exists.
 - An artifact inventory containing real SHA-256 digests and versioned release URLs.
 
-The default repository is `naulbi-dump-projects/sidex`. `--repository`, `--release-base`, `--package-id`, and `--app-id` make the publisher and distribution endpoints explicit. Empty artifacts, duplicate platform/architecture outputs, and mismatched versions are rejected. No placeholder checksums or mutable `latest` URLs are generated.
+The default repository is `FlatiCommunity/sidex`. `--repository`, `--release-base`, `--package-id`, and `--app-id` make the publisher and distribution endpoints explicit. Empty artifacts, duplicate platform/architecture outputs, and mismatched versions are rejected. No placeholder checksums or mutable `latest` URLs are generated.
 
 The generator prepares files for review and submission. It does not publish a GitHub release, upload to a package repository, modify Git, or register a Winget, Homebrew, or Flathub listing. Those services require their own publisher submission and review.
 
@@ -112,7 +112,7 @@ The runtime is `org.gnome.Platform`; the SDK is used only for building. The mani
 
 Tray dependencies use pinned [Flathub shared modules](https://github.com/flathub/shared-modules/tree/d1ab132e6480acefc5c510ee13d8d586d36cab19). The editor receives project-file access, network and SSH-agent access, and a host-shell bridge for integrated terminals. Terminals execute the user's host login shell through `flatpak-spawn --host`; language extensions continue to use the bundled Node runtime. Other tools that require host programs can be invoked through `flatpak-spawn --host` explicitly.
 
-The local generation and archive-extraction paths are covered by tests. A full Flatpak build, install, and desktop launch still need a system with the GNOME SDK and a working user session. The manifest is a local packaging path, not a claim that this fork is already published on Flathub.
+The local generation and archive-extraction paths are covered by tests. Flatpak acceptance requires a full build, install, and desktop launch with the GNOME SDK and a working user session. Flathub publication requires separate submission.
 
 ## Checks
 
@@ -122,6 +122,6 @@ node scripts/tests/packaging.test.mjs
 node scripts/tests/release.test.mjs
 ```
 
-These verify native PATH handling, literal CLI arguments, executable architecture detection, preservation of existing staging on invalid input, actual artifact hashes, per-architecture package metadata, and compressed Debian resource extraction. A staged Linux Node executable has also been launched successfully after copying it with its official license.
+These verify native PATH handling, literal CLI arguments, executable architecture detection, preservation of existing staging on invalid input, actual artifact hashes, per-architecture package metadata, and compressed Debian resource extraction. Verify runtime startup on the target platform separately.
 
 The packaged runtime minimums follow [Node.js 22 platform support](https://github.com/nodejs/node/blob/v22.23.4/BUILDING.md#platform-list). The recipes are based on the [Tauri distribution documentation](https://v2.tauri.app/distribute/), [Tauri updater signing](https://v2.tauri.app/plugin/updater/), [Tauri macOS signing](https://v2.tauri.app/distribute/sign/macos/), [Nixpkgs Tauri hook](https://github.com/NixOS/nixpkgs/blob/ffb3c9b700e759be2ef13237c9d8f953b32a1e46/doc/hooks/tauri.section.md), and [GNOME runtime metadata](https://os.gnome.org/docs/ci-outputs.html).

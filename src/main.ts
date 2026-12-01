@@ -90,7 +90,13 @@ async function boot() {
 	}
 
 	const urlParams = new URLSearchParams(window.location.search);
-	const startupTargets: Array<{ path: string; kind: string; line?: number; column?: number }> = [];
+	const startupTargets: Array<{
+		path: string;
+		kind: 'file' | 'folder' | 'workspace' | 'diff';
+		line?: number;
+		column?: number;
+		modified_path?: string;
+	}> = [];
 	if ((globalThis as any).__TAURI_INTERNALS__) {
 		try {
 			const { invoke } = await import('@tauri-apps/api/core');
@@ -99,7 +105,7 @@ async function boot() {
 			console.warn('[SideX] Could not read launch arguments:', error);
 		}
 	}
-	const launchWorkspace = startupTargets.find(target => target.kind !== 'file');
+	const launchWorkspace = startupTargets.find(target => target.kind === 'folder' || target.kind === 'workspace');
 	if (!urlParams.has('folder') && !urlParams.has('workspace') && launchWorkspace) {
 		urlParams.set(launchWorkspace.kind, URI.file(launchWorkspace.path).toString());
 		const startupUrl = new URL(window.location.href);
@@ -318,6 +324,12 @@ async function boot() {
 						selection: target.line ? { startLineNumber: target.line, startColumn: target.column || 1 } : undefined
 					})
 					.catch(error => console.error('[SideX] Failed to open launch file:', error));
+			} else if (target.kind === 'diff') {
+				if (target.modified_path) {
+					void commands
+						.executeCommand('vscode.diff', URI.file(target.path), URI.file(target.modified_path))
+						.catch(error => console.error('[SideX] Failed to open launch diff:', error));
+				}
 			} else if (target !== launchWorkspace) {
 				const destination =
 					target.kind === 'workspace' ? { workspaceUri: URI.file(target.path) } : { folderUri: URI.file(target.path) };

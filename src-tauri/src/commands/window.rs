@@ -1,26 +1,10 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
 use super::storage::StorageDb;
-use crate::cli::{OpenTarget, TargetKind};
-
-pub struct StartupTargets(Mutex<(String, Vec<OpenTarget>)>);
-
-impl StartupTargets {
-    pub fn new(targets: Vec<OpenTarget>) -> Self {
-        Self(Mutex::new(("main".to_string(), targets)))
-    }
-
-    #[cfg(target_os = "macos")]
-    pub fn queue_for(&self, label: &str, targets: Vec<OpenTarget>) -> Result<(), String> {
-        let mut pending = self.0.lock().map_err(|e| e.to_string())?;
-        pending.0 = label.to_string();
-        pending.1.extend(targets);
-        Ok(())
-    }
-}
+use crate::cli::{StartupTargets, TargetKind};
 
 #[derive(Serialize)]
 pub struct StartupTarget {
@@ -28,6 +12,7 @@ pub struct StartupTarget {
     kind: &'static str,
     line: Option<u32>,
     column: Option<u32>,
+    modified_path: Option<String>,
 }
 
 #[tauri::command]
@@ -37,22 +22,25 @@ pub fn take_startup_targets(
     state: tauri::State<'_, StartupTargets>,
 ) -> Result<Vec<StartupTarget>, String> {
     // Only the designated window consumes process args or a Finder open event.
-    let mut pending = state.0.lock().map_err(|e| e.to_string())?;
-    if window.label() != pending.0 {
-        return Ok(Vec::new());
-    }
-    let targets = std::mem::take(&mut pending.1);
+    let targets = state.take_for(window.label())?;
     Ok(targets
         .into_iter()
-        .map(|target| StartupTarget {
-            path: target.path.to_string_lossy().into_owned(),
-            kind: match target.kind {
-                TargetKind::File => "file",
-                TargetKind::Folder => "folder",
-                TargetKind::Workspace => "workspace",
-            },
-            line: target.line,
-            column: target.column,
+        .map(|target| {
+            let (kind, modified_path) = match target.kind {
+                TargetKind::File => ("file", None),
+                TargetKind::Folder => ("folder", None),
+                TargetKind::Workspace => ("workspace", None),
+                TargetKind::Diff(modified) => {
+                    ("diff", Some(modified.to_string_lossy().into_owned()))
+                }
+            };
+            StartupTarget {
+                path: target.path.to_string_lossy().into_owned(),
+                kind,
+                line: target.line,
+                column: target.column,
+                modified_path,
+            }
         })
         .collect())
 }
@@ -112,8 +100,17 @@ pub async fn create_window(
     // system browser, never in a privileged editor window.
     let webview_url = WebviewUrl::App(workbench_path(url.as_deref(), &current)?);
 
-    let builder = WebviewWindowBuilder::new(&app, &label, webview_url)
-        .title(&title)
+    build_editor_window(&app, &label, &title, webview_url).map(|_| ())
+}
+
+fn build_editor_window(
+    app: &AppHandle,
+    label: &str,
+    title: &str,
+    webview_url: WebviewUrl,
+) -> Result<tauri::WebviewWindow, String> {
+    let builder = WebviewWindowBuilder::new(app, label, webview_url)
+        .title(title)
         .inner_size(1280.0, 800.0)
         .min_inner_size(800.0, 600.0)
         .use_https_scheme(true);
@@ -134,8 +131,56 @@ pub async fn create_window(
 
     builder
         .build()
-        .map_err(|e| format!("Failed to create window '{label}': {e}"))?;
+        .map_err(|e| format!("Failed to create window '{label}': {e}"))
+}
 
+#[cfg(windows)]
+pub fn forward_launch(app: &AppHandle, launch: crate::cli::LaunchOptions) -> Result<(), String> {
+    use tauri::Emitter;
+
+    let windows = app.webview_windows();
+    let existing = windows
+        .values()
+        .find(|window| {
+            (window.label() == "main" || window.label().starts_with("sidex-"))
+                && window.is_focused().unwrap_or(false)
+        })
+        .or_else(|| windows.get("main"))
+        .or_else(|| {
+            windows
+                .values()
+                .find(|window| window.label().starts_with("sidex-"))
+        });
+    let needs_window = launch.new_window
+        || launch
+            .targets
+            .iter()
+            .any(|target| matches!(target.kind, TargetKind::Folder | TargetKind::Workspace));
+    let state = app.state::<StartupTargets>();
+    let window = if let Some(window) = existing.filter(|_| !needs_window) {
+        state.queue_for(window.label(), launch.targets)?;
+        // Событие служит сигналом: очередь читается также при старте webview.
+        let _ = app.emit_to(window.label(), "sidex-open-targets", ());
+        window.clone()
+    } else {
+        let label = format!("sidex-{}", uuid::Uuid::new_v4());
+        state.queue_for(&label, launch.targets)?;
+        match build_editor_window(
+            app,
+            &label,
+            "SideX",
+            WebviewUrl::App(PathBuf::from("index.html")),
+        ) {
+            Ok(window) => window,
+            Err(error) => {
+                let _ = state.take_for(&label);
+                return Err(error);
+            }
+        }
+    };
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
     Ok(())
 }
 

@@ -528,12 +528,36 @@ pub fn run() {
         }
     }
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default().manage(cli::StartupTargets::new(launch.targets));
+    // Перенаправляем запуски Windows до инициализации общих сервисов.
+    // Отдельные portable-профили сохраняют собственный процесс и данные.
+    #[cfg(windows)]
+    let builder = if sidex_extensions::paths::portable_data_dir().is_none() {
+        builder.plugin(tauri_plugin_single_instance::init(
+            |app, args, cwd| match cli::parse(
+                args.into_iter().skip(1).map(std::ffi::OsString::from),
+                std::path::Path::new(&cwd),
+            ) {
+                Ok(launch) => {
+                    let app = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        if let Err(error) = commands::window::forward_launch(&app, launch) {
+                            log::error!("Failed to forward launch targets: {error}");
+                        }
+                    });
+                }
+                Err(error) => log::error!("Invalid forwarded launch: {error}"),
+            },
+        ))
+    } else {
+        builder
+    };
+
+    builder
         .plugin(tauri_plugin_log::Builder::default().level(log::LevelFilter::Info).build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_shell::init())
         .manage(AuthState::new())
-        .manage(commands::window::StartupTargets::new(launch.targets))
         .manage(UpdateManagerState::new())
         .manage(Arc::new(commands::extensions::MarketplaceClientState::new()))
         .manage(Arc::new(TerminalStore::new()))
@@ -1153,7 +1177,7 @@ pub fn run() {
                         windows.values().find(|window| window.label().starts_with("sidex-") && window.is_focused().unwrap_or(false))
                     }).or_else(|| windows.values().find(|window| window.label().starts_with("sidex-")));
                     if let Some(window) = window {
-                        if let Some(state) = app_handle.try_state::<commands::window::StartupTargets>() {
+                        if let Some(state) = app_handle.try_state::<cli::StartupTargets>() {
                             let _ = state.queue_for(window.label(), launch.targets);
                         }
                         // Queue first: a workbench that is still starting drains these later.

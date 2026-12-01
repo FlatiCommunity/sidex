@@ -2,7 +2,7 @@
 
 **A VS Code workbench port running in Tauri, maintained in this fork.**
 
-This repository is [naulbi-dump-projects/sidex](https://github.com/naulbi-dump-projects/sidex), a fork of [Sidenai/sidex](https://github.com/Sidenai/sidex). It keeps the existing editor and AI features while repairing localization, extension installation, native integration, and release tooling. The [upstream audit](docs/UPSTREAM_AUDIT.md) records a disposition for every issue and pull request reviewed, including remaining platform checks and changes deliberately not adopted.
+This repository is [FlatiCommunity/sidex](https://github.com/FlatiCommunity/sidex), a fork of [Sidenai/sidex](https://github.com/Sidenai/sidex). SideX combines a VS Code-derived editor, native desktop integration, an extension host, and an optional local AI agent server.
 
 ![SideX workbench](docs/assets/preview.jpg)
 
@@ -12,14 +12,14 @@ This repository is [naulbi-dump-projects/sidex](https://github.com/naulbi-dump-p
 | --- | --- |
 | Editor | Monaco editing, file explorer, search, syntax highlighting, encoding/BOM handling, autosave, and settings. |
 | Languages | English, Russian, Simplified Chinese, and Traditional Chinese work offline. Additional VS Code language packs are discovered from their actual installed contributions. |
-| Themes and grammars | 60 pinned declarative VS Code extensions provide 81 grammars and 19 official color themes, including Quiet Light and the classic themes. The fork's Atom One Dark theme is retained. |
+| Themes and grammars | Pinned declarative VS Code extensions provide syntax grammars and official color themes, including Quiet Light and the classic themes. Atom One Dark is also bundled. |
 | Extensions | Open VSX and VSIX installation, platform selection, atomic updates, profile-aware removal, translated contributions, and a native Node extension host with asynchronous activation. Compatibility is documented per API surface. |
 | Terminal | Native PTY, shell environment inheritance, UTF-8 streaming, resize, flow control, and exit events. |
 | Git | Status, stage/unstage, commit, branches, fetch/pull/push, and separate HEAD/index/worktree comparisons. Worktrees, partially staged files, renames, and unborn branches retain their identities. |
 | Markdown | Preview beside the editor, syntax highlighting, theme updates, bidirectional source scrolling, preview locking, and reveal-source commands. Rendered content is sanitized. |
 | Remote files | Native SSH/SFTP workspaces and terminals; WSL Linux files and terminals on Windows. Local-only Git, indexing, debugger, and AI file operations are guarded in remote workspaces. |
-| Desktop | Multiple windows, startup paths, file associations, native menu routing, portable data directories, and platform-specific window decorations. |
-| AI | The existing local Go agent server and model settings remain available. The server is optional and has a separate build step. |
+| Desktop | Multiple windows, startup paths, file associations, CLI diff, Windows launch forwarding, native menu routing, portable data directories, and platform-specific window decorations. |
+| AI | Optional local Go agent server and model settings. The server has a separate build step. |
 
 SideX implements a subset of the VS Code extension host. An extension's successful installation does not establish compatibility with every API it uses. See [Extension compatibility](docs/EXTENSION_COMPATIBILITY.md) for the actual contract, shared-host limitations, and the distinction between native SSH/WSL files and a full remote extension host.
 
@@ -36,7 +36,7 @@ sudo apt-get install build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-d
 Windows development requires the MSVC C++ build tools, Windows SDK, WebView2, and NASM for dependencies that use assembly. macOS development requires Xcode command-line tools. The application configuration targets macOS 12 or later; the development Node.js 24 toolchain itself requires a newer macOS than the packaged Node.js 22 runtime. See [packaging](docs/PACKAGING.md) for this distinction.
 
 ```sh
-git clone https://github.com/naulbi-dump-projects/sidex.git
+git clone https://github.com/FlatiCommunity/sidex.git
 cd sidex
 npm ci
 npm run tauri -- dev
@@ -68,7 +68,7 @@ npm run tauri -- build --target x86_64-unknown-linux-gnu
 
 Runtime staging verifies the published Node.js SHA-256 checksum, checks the executable's architecture, and includes its license. Cross-target and universal macOS staging, optional AI server bundling, Nix, and package-manager manifest generation are covered in [Packaging](docs/PACKAGING.md).
 
-The [validation record](docs/VALIDATION.md) distinguishes tests actually run from platform validation still required. Build and test workflows cover Linux, macOS, and Windows; adding the workflows does not mean their remote runs have already succeeded.
+See [Validation](docs/VALIDATION.md) for reproducible checks and native platform acceptance requirements.
 
 ## Display language and settings
 
@@ -96,15 +96,17 @@ The executable accepts files, folders, and `.code-workspace` paths. On a system 
 SideX .
 SideX ./src/main.ts
 SideX --goto ./src/main.ts:25:3
+SideX --diff ./original.txt ./modified.txt
+SideX --new-window ./project
 ```
 
-The Linux desktop executable may be named `sidex`; use the name installed by the chosen package. Relative paths resolve against the launch directory. New windows receive their own workspace URL and do not replay the process's initial arguments.
+The Linux desktop executable may be named `sidex`; use the name installed by the chosen package. Relative paths resolve against the launch directory. On Windows, subsequent launches forward files and diff requests to the focused or available editor window. Folder/workspace requests and `--new-window` open a separate window, with the files from the same launch sent to that window. Portable mode uses a separate process to preserve profile isolation. The CLI supports the options shown by `--help`; it does not implement every VS Code CLI option.
 
 Set `SIDEX_PORTABLE` to a data directory to keep settings, extensions, storage, and webview data together. An adjacent `data` directory enables portable mode on Windows/Linux; on macOS, use `sidex-portable-data` beside the `.app`, outside the signed application bundle. Back up that data directory before moving or replacing an installation.
 
 ## Optional AI agent server
 
-The existing Go server in `sidexai/sidex-server` runs as a child process supervised by the desktop application. Without a server binary, the editor still starts and the chat panel reports the unavailable connection.
+The Go server in `sidexai/sidex-server` runs as a child process supervised by the desktop application. Without a server binary, the editor still starts and the chat panel reports the unavailable connection.
 
 Building the server requires **Go 1.26 or later** and a C compiler for its SQLite/FTS5 dependency:
 
@@ -120,13 +122,13 @@ The agent can execute commands and edit files. Its default loopback binding is r
 
 ## Platform troubleshooting
 
-For a Linux AppImage blank window or `EGL_BAD_PARAMETER`, first try a native `.deb`/`.rpm` package using the system WebKitGTK. SideX retains the existing WebKit DMA-BUF workaround and respects an explicit user override. A useful one-run diagnostic is:
+For a Linux AppImage blank window or `EGL_BAD_PARAMETER`, first try a native `.deb`/`.rpm` package using the system WebKitGTK. SideX disables WebKit DMA-BUF rendering by default and respects an explicit user override. A useful one-run diagnostic is:
 
 ```sh
 WEBKIT_DISABLE_DMABUF_RENDERER=1 ./SideX.AppImage
 ```
 
-If the session provides XWayland, trying `GDK_BACKEND=x11` can isolate a Wayland-specific failure. Neither workaround establishes that a given GPU driver or Fedora Atomic image is supported; native package/Flatpak testing on that distribution remains necessary. The distro-specific `LD_PRELOAD` workaround reported in [upstream #44](https://github.com/Sidenai/sidex/issues/44) is not enabled globally.
+If the session provides XWayland, trying `GDK_BACKEND=x11` can isolate a Wayland-specific failure. A distribution-specific `libwayland-client` preload may help an affected AppImage, but depends on the system library and can affect redraw behavior. See [the EGL troubleshooting discussion](https://github.com/Sidenai/sidex/issues/44). Validate the workaround on the affected GPU/desktop combination rather than enabling a global preload.
 
 An unsigned macOS build still requires the operating system's normal local approval. Release signing/notarization needs the fork owner's certificates and credentials; source changes cannot supply them. Windows requires a working WebView2 runtime. Build logs and platform information are needed to diagnose an OS-level crash that occurs before JavaScript starts.
 
@@ -134,10 +136,10 @@ An unsigned macOS build still requires the operating system's normal local appro
 
 The TypeScript workbench runs in the OS webview. Rust/Tauri provides files, windows, Git, terminals, storage, and process supervision. Node.js runs compatible native extensions; the optional Go child process provides the AI service. See [ARCHITECTURE.md](ARCHITECTURE.md) for the broader layout.
 
-Memory measurements must include the application, webview processes, extension host, terminals, and optional AI server under the same workload. The former “16.4 MB vs 797.8 MB” screenshot is not a reproducible process-tree comparison and has been removed from this README. This fork makes no fixed memory-savings claim or unmeasured idle-memory promise.
+Measure application memory across the entire process tree, including webviews, the extension host, terminals, and the optional AI server, under the same workload. Installer size, frontend bundle size, and runtime memory are separate metrics.
 
 ## Contributing and provenance
 
-Report fork-specific problems in [this repository's issues](https://github.com/naulbi-dump-projects/sidex/issues). For upstream history, see the [73-issue audit](docs/UPSTREAM_AUDIT.md) and [59-PR disposition table](docs/UPSTREAM_PULL_REQUESTS.md). Changes are organized as focused commits, preserving the fork's earlier features and attributing adapted upstream work.
+Report fork-specific problems in [this repository's issues](https://github.com/FlatiCommunity/sidex/issues). See [Contributing](CONTRIBUTING.md) for development guidelines. Upstream issues and pull requests are maintained in [Sidenai/sidex](https://github.com/Sidenai/sidex).
 
 The repository retains its [MIT license](LICENSE). Vendored VS Code assets and translation catalogs retain their Microsoft licenses and pinned source revisions. Packaging recipes retain the licenses of their upstream modules.

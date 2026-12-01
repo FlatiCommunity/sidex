@@ -201,7 +201,7 @@ for (const action of [
 				const url =
 					action.id === 'workbench.action.openIssueReporter' && product.reportIssueUrl
 						? product.reportIssueUrl
-						: `https://github.com/naulbi-dump-projects/sidex${action.path}`;
+						: `https://github.com/FlatiCommunity/sidex${action.path}`;
 				await accessor.get(IOpenerService).open(URI.parse(url), { openExternal: true });
 			}
 		}

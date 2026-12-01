@@ -102,13 +102,13 @@ test('close and Help commands reach the host lifecycle and fork links', async ()
 	const services = new Map([
 		[IHostService, { close: async () => { closed++; } }],
 		[IOpenerService, { open: async (uri, options) => { assert.equal(options.openExternal, true); links.push(uri.toString()); } }],
-		[IProductService, { reportIssueUrl: 'https://github.com/naulbi-dump-projects/sidex/issues/new' }]
+		[IProductService, { reportIssueUrl: 'https://github.com/FlatiCommunity/sidex/issues/new' }]
 	]);
 	for (const name of ['closeWindow', 'showWelcome', 'showReleaseNotes', 'openIssueReporter']) {
 		await actions.get(`workbench.action.${name}`).run({ get: token => services.get(token) });
 	}
 	assert.equal(closed, 1);
-	assert.deepEqual(links, ['https://github.com/naulbi-dump-projects/sidex#readme', 'https://github.com/naulbi-dump-projects/sidex/releases', 'https://github.com/naulbi-dump-projects/sidex/issues/new']);
+	assert.deepEqual(links, ['https://github.com/FlatiCommunity/sidex#readme', 'https://github.com/FlatiCommunity/sidex/releases', 'https://github.com/FlatiCommunity/sidex/issues/new']);
 });
 
 test('native menu events dispatch previously missing commands, including before workbench startup', async () => {

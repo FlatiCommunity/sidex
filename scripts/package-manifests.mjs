@@ -109,7 +109,7 @@ export async function generatePackageManifests(options) {
 	const version = String(options.version).replace(/^v/, '');
 	if (!/^\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?$/.test(version))
 		throw new Error('Provide a semantic --version such as 0.1.3');
-	const repository = options.repository ?? 'naulbi-dump-projects/sidex';
+	const repository = options.repository ?? 'FlatiCommunity/sidex';
 	if (!/^[\w.-]+\/[\w.-]+$/.test(repository)) throw new Error('Repository must be owner/name');
 	const appId = options.appId ?? 'dev.sidex.app';
 	if (!/^[a-zA-Z_][\w-]*(?:\.[a-zA-Z_][\w-]*){2,}$/.test(appId)) throw new Error('Invalid reverse-DNS application ID');

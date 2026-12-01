@@ -37,7 +37,7 @@ rustPlatform.buildRustPackage {
 
   meta = {
     description = "Native code editor built with the VS Code workbench and Tauri";
-    homepage = "https://github.com/naulbi-dump-projects/sidex";
+    homepage = "https://github.com/FlatiCommunity/sidex";
     license = lib.licenses.mit;
     mainProgram = "SideX";
     platforms = [ "x86_64-linux" "aarch64-linux" ];

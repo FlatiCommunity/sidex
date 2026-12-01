@@ -1,17 +1,17 @@
 # Contributing to SideX
 
-Thanks for your interest. SideX was released early specifically so the community can help build it out.
+Contributions to SideX are welcome in the fork repository.
 
 ## Quick Start
 
 ```bash
-git clone https://github.com/Sidenai/sidex.git
+git clone https://github.com/FlatiCommunity/sidex.git
 cd sidex
-npm install
-npm run tauri dev
+npm ci
+npm run tauri -- dev
 ```
 
-See the [README](./README.md) for full prerequisites. The editor runs standalone with no account of any kind; the AI chat panel additionally needs the agent server built (Go 1.26+) and a model provider of your own — see [AI Agent](./README.md#ai-agent) in the README.
+See the [README](./README.md) for full prerequisites. The editor runs standalone; the AI chat panel additionally needs the agent server built (Go 1.26+) and a model provider of your own — see [AI agent server](./README.md#optional-ai-agent-server).
 
 ## How to Contribute
 
@@ -20,11 +20,11 @@ See the [README](./README.md) for full prerequisites. The editor runs standalone
 3. **Make your changes** and test with `npm run tauri dev`
 4. **Submit a PR** with a clear description of what you changed and why
 
-PRs get reviewed as fast as we can. If your change gets merged, you'll be added as a contributor.
+Include relevant checks and their results. See [Validation](docs/VALIDATION.md) for verification requirements.
 
 ## What to Work On
 
-Check [Issues](https://github.com/Sidenai/sidex/issues) for open tasks. If you don't see an issue for what you want to fix, just open a PR — we're not strict about process.
+Check [Issues](https://github.com/FlatiCommunity/sidex/issues) for fork-specific work. The [upstream issue tracker](https://github.com/Sidenai/sidex/issues) is a source of additional proposals and bug reports.
 
 ## Code Guidelines
 
@@ -59,9 +59,7 @@ Check [Issues](https://github.com/Sidenai/sidex/issues) for open tasks. If you d
 
 ## Questions?
 
-Join the Discord if you need help getting set up or want to coordinate: [discord.gg/8CUCnEAC4J](https://discord.gg/8CUCnEAC4J)
-
-You can also reach out at kendall@siden.ai or [@ImRazshy](https://x.com/ImRazshy) on X.
+Use the [fork issue tracker](https://github.com/FlatiCommunity/sidex/issues) for setup questions and development coordination.
 
 ## License
 
