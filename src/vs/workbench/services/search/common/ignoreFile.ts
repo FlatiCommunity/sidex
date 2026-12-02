@@ -7,21 +7,19 @@ import * as glob from '../../../../base/common/glob.js';
 import { startsWithIgnoreCase } from '../../../../base/common/strings.js';
 
 export class IgnoreFile {
-	private isPathIgnored: (path: string, isDir: boolean, parent?: IgnoreFile) => boolean;
+	private isPathIgnored: (path: string, isDir: boolean) => boolean;
 
 	constructor(
 		contents: string,
 		private readonly location: string,
-		private readonly parent?: IgnoreFile,
+		public parent?: IgnoreFile,
 		private readonly ignoreCase = false
 	) {
 		if (location[location.length - 1] === '\\') {
 			throw Error('Unexpected path format, do not use trailing backslashes');
 		}
-		if (location[location.length - 1] !== '/') {
-			location += '/';
-		}
-		this.isPathIgnored = this.parseIgnoreFile(contents, this.location, this.parent);
+		this.location = location.endsWith('/') ? location : location + '/';
+		this.isPathIgnored = this.parseIgnoreFile(contents, this.location);
 	}
 
 	/**
@@ -29,7 +27,7 @@ export class IgnoreFile {
 	 * @param contents The new contents of the gitignore file
 	 */
 	updateContents(contents: string) {
-		this.isPathIgnored = this.parseIgnoreFile(contents, this.location, this.parent);
+		this.isPathIgnored = this.parseIgnoreFile(contents, this.location);
 	}
 
 	/**
@@ -94,11 +92,7 @@ export class IgnoreFile {
 		return glob.parse(includeExpression, { trimForExclusions, ignoreCase: this.ignoreCase });
 	}
 
-	private parseIgnoreFile(
-		ignoreContents: string,
-		dirPath: string,
-		parent: IgnoreFile | undefined
-	): (path: string, isDir: boolean) => boolean {
+	private parseIgnoreFile(ignoreContents: string, dirPath: string): (path: string, isDir: boolean) => boolean {
 		const contentLines = ignoreContents
 			.split('\n')
 			.map(line => line.trim())
@@ -124,20 +118,20 @@ export class IgnoreFile {
 
 		const isPathIgnored = (path: string, isDir: boolean) => {
 			if (!(this.ignoreCase ? startsWithIgnoreCase(path, dirPath) : path.startsWith(dirPath))) {
+				return this.parent?.isPathIgnored(path, isDir) ?? false;
+			}
+			const dirIncluded = isDir && isDirIncluded(path);
+			const fileIncluded = isFileIncluded(path);
+			if (isDir && isDirIgnored(path) && !dirIncluded) {
+				return true;
+			}
+			if (isFileIgnored(path) && !fileIncluded) {
+				return true;
+			}
+			if (dirIncluded || fileIncluded) {
 				return false;
 			}
-			if (isDir && isDirIgnored(path) && !isDirIncluded(path)) {
-				return true;
-			}
-			if (isFileIgnored(path) && !isFileIncluded(path)) {
-				return true;
-			}
-
-			if (parent) {
-				return parent.isPathIgnored(path, isDir);
-			}
-
-			return false;
+			return this.parent?.isPathIgnored(path, isDir) ?? false;
 		};
 
 		return isPathIgnored;

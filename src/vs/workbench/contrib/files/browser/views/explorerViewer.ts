@@ -17,9 +17,7 @@ import {
 	IFileService,
 	FileKind,
 	FileOperationError,
-	FileOperationResult,
-	FileChangeType,
-	FileSystemProviderCapabilities
+	FileOperationResult
 } from '../../../../../platform/files/common/files.js';
 import { IWorkbenchLayoutService } from '../../../../services/layout/browser/layoutService.js';
 import { IWorkspaceContextService, WorkbenchState } from '../../../../../platform/workspace/common/workspace.js';
@@ -105,9 +103,8 @@ import { ResourceFileEdit } from '../../../../../editor/browser/services/bulkEdi
 import { IExplorerService } from '../files.js';
 import { ExternalFileImport, getMultipleFilesOverwriteConfirm } from '../fileImportExport.js';
 import { toErrorMessage } from '../../../../../base/common/errorMessage.js';
-import { IgnoreFile } from '../../../../services/search/common/ignoreFile.js';
 import { ResourceSet } from '../../../../../base/common/map.js';
-import { TernarySearchTree } from '../../../../../base/common/ternarySearchTree.js';
+import { ExplorerIgnoreFiles } from '../../common/explorerIgnoreFiles.js';
 import { defaultCountBadgeStyles, defaultInputBoxStyles } from '../../../../../platform/theme/browser/defaultStyles.js';
 import { timeout } from '../../../../../base/common/async.js';
 import { IFilesConfigurationService } from '../../../../services/filesConfiguration/common/filesConfigurationService.js';
@@ -1455,12 +1452,7 @@ export class FilesFilter implements ITreeFilter<ExplorerItem, FuzzyScore> {
 	private editorsAffectingFilter = new Set<EditorInput>();
 	private _onDidChange = new Emitter<void>();
 	private toDispose: IDisposable[] = [];
-	// List of ignoreFile resources. Used to detect changes to the ignoreFiles.
-	private ignoreFileResourcesPerRoot = new Map<string, ResourceSet>();
-	// Ignore tree per root. Similar to `hiddenExpressionPerRoot`
-	// Note: URI in the ternary search tree is the URI of the folder containing the ignore file
-	// It is not the ignore file itself. This is because of the way the IgnoreFile works and nested paths
-	private ignoreTreesPerRoot = new Map<string, TernarySearchTree<URI, IgnoreFile>>();
+	private readonly ignoreFilesPerRoot = new Map<string, ExplorerIgnoreFiles>();
 
 	constructor(
 		@IWorkspaceContextService private readonly contextService: IWorkspaceContextService,
@@ -1481,18 +1473,8 @@ export class FilesFilter implements ITreeFilter<ExplorerItem, FuzzyScore> {
 		);
 		this.toDispose.push(
 			this.fileService.onDidFilesChange(e => {
-				// Check to see if the update contains any of the ignoreFileResources
-				for (const [root, ignoreFileResourceSet] of this.ignoreFileResourcesPerRoot.entries()) {
-					ignoreFileResourceSet.forEach(async ignoreResource => {
-						if (e.contains(ignoreResource, FileChangeType.UPDATED)) {
-							await this.processIgnoreFile(root, ignoreResource, true);
-						}
-						if (e.contains(ignoreResource, FileChangeType.DELETED)) {
-							this.ignoreTreesPerRoot.get(root)?.delete(dirname(ignoreResource));
-							ignoreFileResourceSet.delete(ignoreResource);
-							this._onDidChange.fire();
-						}
-					});
+				for (const ignoreFiles of this.ignoreFilesPerRoot.values()) {
+					ignoreFiles.onFilesChanged(e);
 				}
 			})
 		);
@@ -1538,26 +1520,39 @@ export class FilesFilter implements ITreeFilter<ExplorerItem, FuzzyScore> {
 	private updateConfiguration(): void {
 		let shouldFire = false;
 		let updatedGitIgnoreSetting = false;
-		this.contextService.getWorkspace().folders.forEach(folder => {
+		const folders = this.contextService.getWorkspace().folders;
+		const activeRoots = new Set(folders.map(folder => folder.uri.toString()));
+		for (const [root, ignoreFiles] of this.ignoreFilesPerRoot) {
+			if (!activeRoots.has(root)) {
+				ignoreFiles.dispose();
+				this.ignoreFilesPerRoot.delete(root);
+				updatedGitIgnoreSetting = true;
+			}
+		}
+		for (const root of this.hiddenExpressionPerRoot.keys()) {
+			if (!activeRoots.has(root)) {
+				this.hiddenExpressionPerRoot.delete(root);
+				shouldFire = true;
+			}
+		}
+		folders.forEach(folder => {
 			const configuration = this.configurationService.getValue<IFilesConfiguration>({ resource: folder.uri });
 			const excludesConfig: glob.IExpression = configuration?.files?.exclude || Object.create(null);
 			const parseIgnoreFile: boolean = configuration.explorer.excludeGitIgnore;
+			const root = folder.uri.toString();
 
-			// If we should be parsing ignoreFiles for this workspace and don't have an ignore tree initialize one
-			if (parseIgnoreFile && !this.ignoreTreesPerRoot.has(folder.uri.toString())) {
+			if (parseIgnoreFile && !this.ignoreFilesPerRoot.has(root)) {
 				updatedGitIgnoreSetting = true;
-				this.ignoreFileResourcesPerRoot.set(folder.uri.toString(), new ResourceSet());
-				this.ignoreTreesPerRoot.set(
-					folder.uri.toString(),
-					TernarySearchTree.forUris(uri => this.uriIdentityService.extUri.ignorePathCasing(uri))
+				this.ignoreFilesPerRoot.set(
+					root,
+					new ExplorerIgnoreFiles(this.fileService, this.uriIdentityService.extUri, () => this._onDidChange.fire())
 				);
 			}
 
-			// If we shouldn't be parsing ignore files but have an ignore tree, clear the ignore tree
-			if (!parseIgnoreFile && this.ignoreTreesPerRoot.has(folder.uri.toString())) {
+			if (!parseIgnoreFile && this.ignoreFilesPerRoot.has(root)) {
 				updatedGitIgnoreSetting = true;
-				this.ignoreFileResourcesPerRoot.delete(folder.uri.toString());
-				this.ignoreTreesPerRoot.delete(folder.uri.toString());
+				this.ignoreFilesPerRoot.get(root)?.dispose();
+				this.ignoreFilesPerRoot.delete(root);
 			}
 
 			if (!shouldFire) {
@@ -1579,54 +1574,10 @@ export class FilesFilter implements ITreeFilter<ExplorerItem, FuzzyScore> {
 		}
 	}
 
-	/**
-	 * Given a .gitignore file resource, processes the resource and adds it to the ignore tree which hides explorer items
-	 * @param root The root folder of the workspace as a string. Used for lookup key for ignore tree and resource list
-	 * @param ignoreFileResource The resource of the .gitignore file
-	 * @param update Whether or not we're updating an existing ignore file. If true it deletes the old entry
-	 */
-	private async processIgnoreFile(root: string, ignoreFileResource: URI, update?: boolean) {
-		// Get the name of the directory which the ignore file is in
-		const dirUri = dirname(ignoreFileResource);
-		const ignoreTree = this.ignoreTreesPerRoot.get(root);
-		if (!ignoreTree) {
-			return;
-		}
-
-		// Don't process a directory if we already have it in the tree
-		if (!update && ignoreTree.has(dirUri)) {
-			return;
-		}
-		// Maybe we need a cancellation token here in case it's super long?
-		const content = await this.fileService.readFile(ignoreFileResource);
-
-		// If it's just an update we update the contents keeping all references the same
-		if (update) {
-			const ignoreFile = ignoreTree.get(dirUri);
-			ignoreFile?.updateContents(content.value.toString());
-		} else {
-			// Otherwise we create a new ignore file and add it to the tree
-			const ignoreParent = ignoreTree.findSubstr(dirUri);
-			const ignoreCase = !this.fileService.hasCapability(
-				ignoreFileResource,
-				FileSystemProviderCapabilities.PathCaseSensitive
-			);
-			const ignoreFile = new IgnoreFile(content.value.toString(), dirUri.path, ignoreParent, ignoreCase);
-			ignoreTree.set(dirUri, ignoreFile);
-			// If we haven't seen this resource before then we need to add it to the list of resources we're tracking
-			if (!this.ignoreFileResourcesPerRoot.get(root)?.has(ignoreFileResource)) {
-				this.ignoreFileResourcesPerRoot.get(root)?.add(ignoreFileResource);
-			}
-		}
-
-		// Notify the explorer of the change so we may ignore these files
-		this._onDidChange.fire();
-	}
-
 	filter(stat: ExplorerItem, parentVisibility: TreeVisibility): boolean {
-		// Add newly visited .gitignore files to the ignore tree
-		if (stat.name === '.gitignore' && this.ignoreTreesPerRoot.has(stat.root.resource.toString())) {
-			this.processIgnoreFile(stat.root.resource.toString(), stat.resource, false);
+		const ignoreFiles = this.ignoreFilesPerRoot.get(stat.root.resource.toString());
+		if (stat.name === '.gitignore' && !stat.isDirectory && ignoreFiles) {
+			void ignoreFiles.read(stat.resource);
 			return true;
 		}
 
@@ -1670,14 +1621,14 @@ export class FilesFilter implements ITreeFilter<ExplorerItem, FuzzyScore> {
 	}
 
 	isIgnored(resource: URI, rootResource: URI, isDirectory: boolean): boolean {
-		const ignoreFile = this.ignoreTreesPerRoot.get(rootResource.toString())?.findSubstr(resource);
-		const isIncludedInTraversal = ignoreFile?.isPathIncludedInTraversal(resource.path, isDirectory);
-
-		// Doing !undefined returns true and we want it to be false when undefined because that means it's not included in the ignore file
-		return isIncludedInTraversal === undefined ? false : !isIncludedInTraversal;
+		return this.ignoreFilesPerRoot.get(rootResource.toString())?.isIgnored(resource, isDirectory) ?? false;
 	}
 
 	dispose(): void {
+		for (const ignoreFiles of this.ignoreFilesPerRoot.values()) {
+			ignoreFiles.dispose();
+		}
+		this.ignoreFilesPerRoot.clear();
 		dispose(this.toDispose);
 	}
 }
