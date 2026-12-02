@@ -280,8 +280,8 @@ mod tests {
 
     #[test]
     fn profile_always_has_a_display_name() {
-        assert!(!UserProfile::local().name.trim().is_empty());
-        assert!(!computer_display_name().trim().is_empty());
+        assert_ne!(UserProfile::local().name.trim(), "");
+        assert_ne!(computer_display_name().trim(), "");
     }
 
     #[test]

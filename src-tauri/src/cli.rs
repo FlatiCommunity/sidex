@@ -181,13 +181,13 @@ mod tests {
         let state = StartupTargets::new(vec![make("first")]);
         state.queue_for("sidex-2", vec![make("second")]).unwrap();
         state.queue_for("main", vec![make("third")]).unwrap();
-        assert!(state.take_for("sidex-3").unwrap().is_empty());
+        assert_eq!(state.take_for("sidex-3").unwrap(), [] as [OpenTarget; 0]);
         assert_eq!(state.take_for("sidex-2").unwrap(), vec![make("second")]);
         assert_eq!(
             state.take_for("main").unwrap(),
             vec![make("first"), make("third")]
         );
-        assert!(state.take_for("main").unwrap().is_empty());
+        assert_eq!(state.take_for("main").unwrap(), [] as [OpenTarget; 0]);
     }
 
     fn args(values: &[&str]) -> Vec<OsString> {

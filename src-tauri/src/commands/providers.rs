@@ -2150,7 +2150,7 @@ mod tests {
         let detected = detect_login("does-not-exist");
         assert!(!detected.found);
         assert!(!detected.expired);
-        assert!(detected.location.is_empty());
+        assert_eq!(detected.location, "");
     }
 
     // -- providers_list_models: id prefixing / name fallback -------------

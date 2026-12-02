@@ -34,7 +34,10 @@ function loadIconv(): Promise<typeof import('@vscode/iconv-lite-umd')> {
 	if ((globalThis as any).__SIDEX_TAURI__) {
 		return import('@vscode/iconv-lite-umd');
 	}
-	return importAMDNodeModule<typeof import('@vscode/iconv-lite-umd')>('@vscode/iconv-lite-umd', 'lib/iconv-lite-umd.js');
+	return importAMDNodeModule<typeof import('@vscode/iconv-lite-umd')>(
+		'@vscode/iconv-lite-umd',
+		'lib/iconv-lite-umd.js'
+	);
 }
 
 function loadJschardet(): Promise<typeof import('jschardet')> {
