@@ -1128,6 +1128,14 @@
       "openFolder": "打开文件夹",
       "openFile": "打开文件",
       "openWorkspace": "打开工作区"
+    },
+    "vs/workbench/contrib/files/browser/fileActions": {
+      "revealInWindows": "在文件资源管理器中显示",
+      "revealInMac": "在访达中显示",
+      "openContainer": "打开所在文件夹",
+      "revealDesktopOnly": "此命令需要 SideX 桌面应用。",
+      "revealLocalOnly": "请选择要显示的本地文件或文件夹。",
+      "revealError": "无法显示 {0}：{1}"
     }
   }
 }

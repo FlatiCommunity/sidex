@@ -1146,6 +1146,14 @@
       "openFolder": "開啟資料夾",
       "openFile": "開啟檔案",
       "openWorkspace": "開啟工作區"
+    },
+    "vs/workbench/contrib/files/browser/fileActions": {
+      "revealInWindows": "在檔案總管中顯示",
+      "revealInMac": "在 Finder 中顯示",
+      "openContainer": "開啟所在資料夾",
+      "revealDesktopOnly": "此命令需要 SideX 桌面應用程式。",
+      "revealLocalOnly": "請選取要顯示的本機檔案或資料夾。",
+      "revealError": "無法顯示 {0}：{1}"
     }
   }
 }

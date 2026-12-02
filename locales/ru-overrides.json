@@ -1179,6 +1179,14 @@
       "openFolder": "Открыть папку",
       "openFile": "Открыть файл",
       "openWorkspace": "Открыть рабочую область"
+    },
+    "vs/workbench/contrib/files/browser/fileActions": {
+      "revealInWindows": "Показать в Проводнике",
+      "revealInMac": "Показать в Finder",
+      "openContainer": "Открыть содержащую папку",
+      "revealDesktopOnly": "Для этой команды требуется настольное приложение SideX.",
+      "revealLocalOnly": "Выберите локальный файл или папку.",
+      "revealError": "Не удалось показать {0}: {1}"
     }
   }
 }

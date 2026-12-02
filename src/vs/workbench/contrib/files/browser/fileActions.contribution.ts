@@ -9,6 +9,7 @@ import {
 	FocusFilesExplorer,
 	GlobalCompareResourcesAction,
 	ShowActiveFileInExplorer,
+	RevealInOSAction,
 	CompareWithClipboardAction,
 	NEW_FILE_COMMAND_ID,
 	NEW_FILE_LABEL,
@@ -127,6 +128,7 @@ import { Categories } from '../../../../platform/action/common/actionCommonCateg
 registerAction2(GlobalCompareResourcesAction);
 registerAction2(FocusFilesExplorer);
 registerAction2(ShowActiveFileInExplorer);
+registerAction2(RevealInOSAction);
 registerAction2(CompareWithClipboardAction);
 registerAction2(CompareNewUntitledTextFilesAction);
 registerAction2(ToggleAutoSaveAction);

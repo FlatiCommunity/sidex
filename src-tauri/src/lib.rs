@@ -908,6 +908,7 @@ pub fn run() {
             commands::secret_delete,
             commands::secret_keys,
             commands::get_os_info,
+            commands::show_item_in_folder,
             commands::get_env,
             commands::get_all_env,
             commands::get_user_data_dir,

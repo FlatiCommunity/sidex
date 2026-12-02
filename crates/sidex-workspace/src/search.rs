@@ -192,7 +192,7 @@ impl SearchEngine {
                 regex::escape(&query.pattern)
             };
             if query.whole_word {
-                pat = format!(r"\b{pat}\b");
+                pat = format!(r"\b(?:{pat})\b");
             }
             Some(
                 RegexBuilder::new(&pat)
@@ -717,7 +717,7 @@ impl SearchEngine {
                 regex::escape(&query.pattern)
             };
             if query.whole_word {
-                pat = format!(r"\b{pat}\b");
+                pat = format!(r"\b(?:{pat})\b");
             }
             Some(
                 RegexBuilder::new(&pat)
@@ -850,7 +850,7 @@ impl SearchEngine {
                 regex::escape(&query.pattern)
             };
             if query.whole_word {
-                pat = format!(r"\b{pat}\b");
+                pat = format!(r"\b(?:{pat})\b");
             }
             Some(
                 RegexBuilder::new(&pat)
@@ -1255,6 +1255,51 @@ mod tests {
         };
         let results = SearchEngine::search(tmp.path(), &query).unwrap();
         assert!(!results.is_empty());
+    }
+
+    #[test]
+    fn whole_word_search_excludes_identifier_fragments_and_groups_alternatives() {
+        let tmp = TempDir::new().unwrap();
+        fs::write(
+            tmp.path().join("words.txt"),
+            "cat catfish _cat dog hotdog dog_2",
+        )
+        .unwrap();
+        let mut query = SearchQuery {
+            pattern: "cat".into(),
+            is_regex: false,
+            case_sensitive: true,
+            whole_word: true,
+            max_results: None,
+        };
+        assert_eq!(SearchEngine::search(tmp.path(), &query).unwrap().len(), 1);
+        query.whole_word = false;
+        assert_eq!(SearchEngine::search(tmp.path(), &query).unwrap().len(), 3);
+
+        query.pattern = "cat|dog".into();
+        query.is_regex = true;
+        query.whole_word = true;
+        let options = SearchOptions::default();
+        let token = CancellationToken::new();
+        let progress: SearchProgressCallback = Arc::new(|_| {});
+        for results in [
+            SearchEngine::search(tmp.path(), &query).unwrap(),
+            SearchEngine::search_cancellable(tmp.path(), &query, &options, &token).unwrap(),
+            SearchEngine::search_with_detailed_progress(
+                tmp.path(),
+                &query,
+                &options,
+                &progress,
+                Some(&token),
+            )
+            .unwrap(),
+        ] {
+            let words: Vec<_> = results
+                .iter()
+                .map(|r| &r.line_text[r.match_start..r.match_end])
+                .collect();
+            assert_eq!(words, ["cat", "dog"]);
+        }
     }
 
     #[test]

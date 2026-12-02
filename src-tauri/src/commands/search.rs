@@ -35,6 +35,7 @@ pub struct SearchTextOptions {
     pub max_results: Option<usize>,
     pub case_sensitive: Option<bool>,
     pub is_regex: Option<bool>,
+    pub whole_word: Option<bool>,
     #[allow(dead_code)]
     pub include_hidden: Option<bool>,
     pub include: Option<Vec<String>>,
@@ -76,13 +77,11 @@ pub fn search_text(
     options: Option<SearchTextOptions>,
 ) -> Result<Vec<TextMatch>, String> {
     let opts_ref = options.as_ref();
-    let query_len = query.len();
-
     let crate_query = CrateSearchQuery {
         pattern: query,
         is_regex: opts_ref.and_then(|o| o.is_regex).unwrap_or(false),
         case_sensitive: opts_ref.and_then(|o| o.case_sensitive).unwrap_or(false),
-        whole_word: false,
+        whole_word: opts_ref.and_then(|o| o.whole_word).unwrap_or(false),
         max_results: opts_ref.and_then(|o| o.max_results),
     };
 
@@ -99,12 +98,19 @@ pub fn search_text(
 
     Ok(results
         .into_iter()
-        .map(|r| TextMatch {
-            path: r.path.to_string_lossy().into_owned(),
-            line_number: r.line_number,
-            line_content: r.line_text,
-            column: r.match_start,
-            match_length: r.match_end.saturating_sub(r.match_start).max(query_len),
+        .map(|r| {
+            // Monaco uses UTF-16 offsets; the search engine returns UTF-8 byte offsets.
+            let column = r.line_text[..r.match_start].encode_utf16().count();
+            let match_length = r.line_text[r.match_start..r.match_end]
+                .encode_utf16()
+                .count();
+            TextMatch {
+                path: r.path.to_string_lossy().into_owned(),
+                line_number: r.line_number,
+                line_content: r.line_text,
+                column,
+                match_length,
+            }
         })
         .collect())
 }
@@ -336,4 +342,34 @@ pub fn search_workspace_replace_apply(
             .map(|(p, e)| (p.to_string_lossy().into_owned(), e))
             .collect(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_search_returns_whole_words_with_utf16_ranges() {
+        let root = std::env::temp_dir().join(format!("sidex-search-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        let line = "🐈 café cat catfish _cat dog dog2";
+        std::fs::write(root.join("fixture.txt"), line).unwrap();
+        let options =
+            serde_json::from_value(serde_json::json!({"whole_word": true, "is_regex": true}))
+                .unwrap();
+        let result = search_text(
+            root.to_string_lossy().into_owned(),
+            "cat|dog".into(),
+            Some(options),
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+        let matches = result.unwrap();
+        let expected = [line.find("cat").unwrap(), line.find("dog").unwrap()];
+        assert_eq!(matches.len(), expected.len());
+        for (found, byte_offset) in matches.iter().zip(expected) {
+            assert_eq!(found.column, line[..byte_offset].encode_utf16().count());
+            assert_eq!(found.match_length, 3);
+            assert_eq!(found.line_number, 1);
+        }
+    }
 }

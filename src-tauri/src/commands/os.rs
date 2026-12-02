@@ -1,6 +1,6 @@
 use serde::Serialize;
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tauri::Manager;
 
 #[derive(Debug, Serialize)]
@@ -26,6 +26,88 @@ pub fn get_os_info() -> OsInfo {
             |p| p.to_string_lossy().to_string(),
         ),
         tmpdir: env::temp_dir().to_string_lossy().to_string(),
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn reveal_path(target: &Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+
+    let explorer = PathBuf::from(env::var_os("SystemRoot").ok_or("SystemRoot is unavailable")?)
+        .join("explorer.exe");
+    if !explorer.is_absolute() || !explorer.is_file() {
+        return Err("Windows Explorer is unavailable".into());
+    }
+    let path = target.to_str().ok_or("Invalid file path")?;
+    if path.contains('"') {
+        return Err("Invalid file path".into());
+    }
+    let mut command = Command::new(explorer);
+    if target.parent().is_none() {
+        command.arg(target);
+    } else {
+        let path = path.trim_end_matches(['\\', '/']);
+        command.raw_arg(format!("/select,\"{path}\""));
+    }
+    command
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn reveal_path(target: &Path) -> Result<(), String> {
+    let status = std::process::Command::new("/usr/bin/open")
+        .arg("-R")
+        .arg(target)
+        .status()
+        .map_err(|error| error.to_string())?;
+    if !status.success() {
+        return Err(format!("Finder returned {status}"));
+    }
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+fn reveal_path(target: &Path) -> Result<(), String> {
+    let folder = if target.is_dir() {
+        target
+    } else {
+        target.parent().ok_or("Missing containing directory")?
+    };
+    open::that(folder).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn show_item_in_folder(path: String) -> Result<(), String> {
+    let target = PathBuf::from(path);
+    tauri::async_runtime::spawn_blocking(move || {
+        if !target.is_absolute() || target.symlink_metadata().is_err() {
+            return Err("Expected an existing absolute local path".into());
+        }
+        reveal_path(&target)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[cfg(test)]
+mod reveal_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn reveal_rejects_relative_and_missing_paths() {
+        let missing = std::env::temp_dir().join(format!("sidex-missing-{}", uuid::Uuid::new_v4()));
+        for path in [
+            "relative.txt".to_string(),
+            missing.to_string_lossy().into_owned(),
+        ] {
+            assert_eq!(
+                show_item_in_folder(path).await.unwrap_err(),
+                "Expected an existing absolute local path"
+            );
+        }
     }
 }
 

@@ -72,6 +72,7 @@ class TauriSearchProvider extends Disposable implements ISearchResultProvider {
 						max_results: query.maxResults ?? 500,
 						case_sensitive: query.contentPattern.isCaseSensitive ?? false,
 						is_regex: query.contentPattern.isRegExp ?? false,
+						whole_word: query.contentPattern.isWordMatch ?? false,
 						include: query.includePattern ? Object.keys(query.includePattern) : [],
 						exclude: query.excludePattern ? Object.keys(query.excludePattern) : []
 					}

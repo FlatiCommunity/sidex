@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as nls from '../../../../nls.js';
-import { isWindows, OperatingSystem, OS } from '../../../../base/common/platform.js';
+import { isWindows, isMacintosh, OperatingSystem, OS } from '../../../../base/common/platform.js';
 import { extname, basename, isAbsolute } from '../../../../base/common/path.js';
 import * as resources from '../../../../base/common/resources.js';
 import { URI } from '../../../../base/common/uri.js';
@@ -56,15 +56,19 @@ import { IViewsService } from '../../../services/views/common/viewsService.js';
 import { trim, rtrim } from '../../../../base/common/strings.js';
 import { IUriIdentityService } from '../../../../platform/uriIdentity/common/uriIdentity.js';
 import { ResourceFileEdit } from '../../../../editor/browser/services/bulkEditService.js';
-import { IExplorerService } from './files.js';
+import { getMultiSelectedResources, IExplorerService } from './files.js';
 import { BrowserFileUpload, FileDownload } from './fileImportExport.js';
 import { IPaneCompositePartService } from '../../../services/panecomposite/browser/panecomposite.js';
 import { IRemoteAgentService } from '../../../services/remote/common/remoteAgentService.js';
 import { IPathService } from '../../../services/path/common/pathService.js';
-import { Action2 } from '../../../../platform/actions/common/actions.js';
+import { Action2, MenuId } from '../../../../platform/actions/common/actions.js';
+import { IListService } from '../../../../platform/list/browser/listService.js';
+import { IEditorGroupsService } from '../../../services/editor/common/editorGroupsService.js';
+import { EditorContextKeys } from '../../../../editor/common/editorContextKeys.js';
 import {
 	ActiveEditorCanToggleReadonlyContext,
 	ActiveEditorContext,
+	ResourceContextKey,
 	EmptyWorkspaceSupportContext
 } from '../../../common/contextkeys.js';
 import { KeybindingWeight } from '../../../../platform/keybinding/common/keybindingsRegistry.js';
@@ -844,6 +848,66 @@ export class ShowActiveFileInExplorer extends Action2 {
 		});
 		if (resource) {
 			commandService.executeCommand(REVEAL_IN_EXPLORER_COMMAND_ID, resource);
+		}
+	}
+}
+
+export class RevealInOSAction extends Action2 {
+	static readonly ID = 'revealFileInOS';
+
+	constructor() {
+		const title = isWindows
+			? nls.localize2('revealInWindows', 'Reveal in File Explorer')
+			: isMacintosh
+				? nls.localize2('revealInMac', 'Reveal in Finder')
+				: nls.localize2('openContainer', 'Open Containing Folder');
+		const when = ResourceContextKey.Scheme.isEqualTo(Schemas.file);
+		super({
+			id: RevealInOSAction.ID,
+			title,
+			f1: true,
+			category: Categories.File,
+			menu: [
+				{ id: MenuId.ExplorerContext, group: 'navigation', order: 30, when },
+				{ id: MenuId.OpenEditorsContext, group: '1_cutcopypaste', order: 30, when },
+				{ id: MenuId.EditorTitleContext, group: '2_files', order: 2, when }
+			],
+			keybinding: {
+				weight: KeybindingWeight.WorkbenchContrib,
+				when: EditorContextKeys.focus.toNegated(),
+				primary: KeyMod.CtrlCmd | KeyMod.Alt | KeyCode.KeyR,
+				win: { primary: KeyMod.Shift | KeyMod.Alt | KeyCode.KeyR }
+			}
+		});
+	}
+
+	override async run(accessor: ServicesAccessor, resource?: URI): Promise<void> {
+		const notificationService = accessor.get(INotificationService);
+		const selected = getMultiSelectedResources(
+			resource,
+			accessor.get(IListService),
+			accessor.get(IEditorService),
+			accessor.get(IEditorGroupsService),
+			accessor.get(IExplorerService)
+		);
+		const { invoke, isTauri } = await import('@tauri-apps/api/core');
+		if (!isTauri()) {
+			notificationService.warn(nls.localize('revealDesktopOnly', 'This command requires the SideX desktop app.'));
+			return;
+		}
+		const local = new Set(selected.filter(uri => uri.scheme === Schemas.file).map(uri => uri.fsPath));
+		if (!local.size) {
+			notificationService.warn(nls.localize('revealLocalOnly', 'Select a local file or folder to reveal.'));
+			return;
+		}
+		for (const path of local) {
+			try {
+				await invoke('show_item_in_folder', { path });
+			} catch (error) {
+				notificationService.error(
+					nls.localize('revealError', 'Unable to reveal {0}: {1}', basename(path), getErrorMessage(error))
+				);
+			}
 		}
 	}
 }
