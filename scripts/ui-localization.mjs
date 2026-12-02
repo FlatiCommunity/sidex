@@ -90,7 +90,7 @@ export function findUnlocalizedUi(root = process.cwd()) {
 				} else message = n.text;
 				if (/[a-zA-Z]/.test(message) && !/^https?:/.test(message))
 					ui.push({
-						file: path.relative(root, file),
+						file: path.relative(root, file).split(path.sep).join('/'),
 						start: n.getStart(ast),
 						end: n.end,
 						message,

@@ -89,6 +89,10 @@ func WorkspaceSlug(workspacePath string) string {
 		abs = workspacePath
 	}
 	abs = filepath.Clean(abs)
+	// Буква диска должна сохраняться в slug, но двоеточие недопустимо в имени каталога Windows.
+	if volume := filepath.VolumeName(abs); len(volume) == 2 && volume[1] == ':' {
+		abs = strings.ToUpper(volume[:1]) + abs[len(volume):]
+	}
 	slug := strings.TrimPrefix(abs, string(filepath.Separator))
 	slug = strings.ReplaceAll(slug, string(filepath.Separator), "-")
 	return slug

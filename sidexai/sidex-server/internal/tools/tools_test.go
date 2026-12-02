@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -62,8 +63,9 @@ func TestEditWithoutReadFails(t *testing.T) {
 }
 
 func TestShellValidatesWorkingDirectory(t *testing.T) {
-	r := NewRegistry("/tmp")
-	res := r.Execute("shell", `{"command":"echo hi","working_directory":"/definitely/not/a/real/path/here"}`)
+	dir := t.TempDir()
+	r := NewRegistry(dir)
+	res := r.Execute("shell", fmt.Sprintf(`{"command":"echo hi","working_directory":%q}`, filepath.Join(dir, "missing")))
 	if res.Error == "" {
 		t.Fatalf("expected error for missing working_directory, got output=%q", res.Output)
 	}
@@ -73,7 +75,7 @@ func TestShellValidatesWorkingDirectory(t *testing.T) {
 }
 
 func TestShellHappyPath(t *testing.T) {
-	r := NewRegistry("/tmp")
+	r := NewRegistry(t.TempDir())
 	res := r.Execute("shell", `{"command":"echo hello-sidex"}`)
 	if res.Error != "" {
 		t.Fatalf("unexpected error: %s", res.Error)
@@ -181,7 +183,11 @@ func TestBackgroundShellLifecycle(t *testing.T) {
 	dir := t.TempDir()
 	r := NewRegistry(dir)
 
-	res := r.Execute("run_background", `{"command":"for i in 1 2 3; do echo line-$i; sleep 0.05; done"}`)
+	command := "for i in 1 2 3; do echo line-$i; sleep 0.05; done"
+	if runtime.GOOS == "windows" {
+		command = "for /L %i in (1,1,3) do @echo line-%i"
+	}
+	res := r.Execute("run_background", fmt.Sprintf(`{"command":%q}`, command))
 	if res.Error != "" {
 		t.Fatalf("run_background error: %s", res.Error)
 	}
@@ -200,15 +206,31 @@ func TestBackgroundShellLifecycle(t *testing.T) {
 	// wait for completion
 	deadline := time.Now().Add(5 * time.Second)
 	var out string
+	completed := false
 	for time.Now().Before(deadline) {
 		res = r.Execute("shell_output", `{"id":"`+id+`"}`)
-		out += res.Output
-		if strings.Contains(res.Output, "completed") {
+		if res.Error != "" {
+			t.Fatalf("shell_output error: %s", res.Error)
+		}
+		out += res.Output + "\n"
+		if strings.Contains(res.Output, "status: completed") {
+			completed = true
+			if !strings.Contains(res.Output, "exit=0") {
+				t.Fatalf("background shell failed: %q", res.Output)
+			}
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if !strings.Contains(out, "line-1") || !strings.Contains(out, "line-3") {
+	if !completed {
+		t.Fatalf("background shell did not complete: %q", out)
+	}
+	lines := strings.Split(strings.ReplaceAll(out, "\r\n", "\n"), "\n")
+	found := map[string]bool{}
+	for _, line := range lines {
+		found[strings.TrimSpace(line)] = true
+	}
+	if !found["line-1"] || !found["line-2"] || !found["line-3"] {
 		t.Fatalf("missing expected background output: %q", out)
 	}
 
@@ -220,8 +242,9 @@ func TestBackgroundShellLifecycle(t *testing.T) {
 }
 
 func TestBackgroundShellRejectsBadDir(t *testing.T) {
-	r := NewRegistry("/tmp")
-	res := r.Execute("run_background", `{"command":"echo hi","working_directory":"/nope/does/not/exist"}`)
+	dir := t.TempDir()
+	r := NewRegistry(dir)
+	res := r.Execute("run_background", fmt.Sprintf(`{"command":"echo hi","working_directory":%q}`, filepath.Join(dir, "missing")))
 	if res.Error == "" {
 		t.Fatalf("expected error for bad dir, got: %q", res.Output)
 	}

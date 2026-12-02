@@ -58,7 +58,7 @@ pub fn line_ending_label(ending: LineEnding) -> &'static str {
 
 /// Detects the predominant line ending in a string.
 ///
-/// Scans the first 10,000 characters and counts occurrences of each
+/// Scans the first 10,000 bytes and counts occurrences of each
 /// line ending type. Returns `Mixed` if more than one style has significant
 /// presence (the minority style is at least 20% of the total). Otherwise
 /// returns the most common one, defaulting to `Lf`.
@@ -92,21 +92,18 @@ pub fn detect_line_ending(text: &str) -> LineEnding {
 /// Scans the first 10,000 bytes for performance.
 #[must_use]
 pub fn count_line_endings(text: &str) -> (u32, u32, u32) {
-    let sample = if text.len() > 10_000 {
-        &text[..10_000]
-    } else {
-        text
-    };
-
     let mut lf_count = 0u32;
     let mut crlf_count = 0u32;
     let mut cr_count = 0u32;
 
-    let bytes = sample.as_bytes();
+    // Граница байтовой выборки может проходить внутри символа UTF-8.
+    // Для CRLF проверяем следующий байт исходного текста даже на границе.
+    let bytes = text.as_bytes();
+    let limit = bytes.len().min(10_000);
     let mut i = 0;
-    while i < bytes.len() {
+    while i < limit {
         if bytes[i] == b'\r' {
-            if i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
+            if bytes.get(i + 1) == Some(&b'\n') {
                 crlf_count += 1;
                 i += 2;
             } else {
@@ -136,23 +133,17 @@ pub fn normalize_line_endings(text: &str, target: LineEnding) -> String {
     };
     let target_str = effective.as_str();
     let mut result = String::with_capacity(text.len());
-    let bytes = text.as_bytes();
-    let mut i = 0;
-
-    while i < bytes.len() {
-        if bytes[i] == b'\r' {
-            if i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
-                i += 2;
-            } else {
-                i += 1;
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                result.push_str(target_str);
             }
-            result.push_str(target_str);
-        } else if bytes[i] == b'\n' {
-            result.push_str(target_str);
-            i += 1;
-        } else {
-            result.push(bytes[i] as char);
-            i += 1;
+            '\n' => result.push_str(target_str),
+            _ => result.push(ch),
         }
     }
 
@@ -209,6 +200,18 @@ mod tests {
     }
 
     #[test]
+    fn normalize_preserves_unicode() {
+        let text = "caf\u{e9}\r\n\u{1f680}\r\u{4e2d}\n";
+        for ending in [LineEnding::Lf, LineEnding::CrLf, LineEnding::Cr] {
+            let eol = ending.as_str();
+            assert_eq!(
+                normalize_line_endings(text, ending),
+                format!("caf\u{e9}{eol}\u{1f680}{eol}\u{4e2d}{eol}")
+            );
+        }
+    }
+
+    #[test]
     fn normalize_mixed_target_uses_os_default() {
         let result = normalize_line_endings("a\nb\r\n", LineEnding::Mixed);
         let expected_eol = LineEnding::os_default().as_str();
@@ -238,6 +241,19 @@ mod tests {
     #[test]
     fn count_line_endings_no_newlines() {
         assert_eq!(count_line_endings("hello"), (0, 0, 0));
+    }
+
+    #[test]
+    fn count_line_endings_handles_utf8_sample_boundary() {
+        let text = format!("\n{}\u{1f680}\r\n", "a".repeat(9_998));
+        assert_eq!(count_line_endings(&text), (1, 0, 0));
+        assert_eq!(detect_line_ending(&text), LineEnding::Lf);
+    }
+
+    #[test]
+    fn count_line_endings_handles_crlf_sample_boundary() {
+        let text = format!("{}\r\n\n", "a".repeat(9_999));
+        assert_eq!(count_line_endings(&text), (0, 1, 0));
     }
 
     #[test]

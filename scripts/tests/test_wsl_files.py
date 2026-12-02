@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -15,6 +16,7 @@ wsl = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(wsl)
 
 
+@unittest.skipUnless(sys.platform == "linux", "Requires a Linux filesystem and Linux paths")
 class WslFilesystemTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()

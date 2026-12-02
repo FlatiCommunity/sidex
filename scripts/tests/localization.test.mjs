@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import ts from 'typescript';
 import { collectNlsCalls } from '../nls-utils.mjs';
+import { findUnlocalizedUi } from '../ui-localization.mjs';
 
 function moduleUrl(source) {
 	return `data:text/javascript;base64,${Buffer.from(
@@ -14,6 +17,25 @@ function moduleUrl(source) {
 const helpersSource = await fs.readFile(new URL('../../src/localization/languagePacks.ts', import.meta.url), 'utf8');
 const helpersUrl = moduleUrl(helpersSource);
 const rules = await import(helpersUrl);
+
+test('UI literal identities use repository-relative slash paths on every platform', async () => {
+	const root = await fs.mkdtemp(path.join(os.tmpdir(), 'sidex-ui-literal-'));
+	const chat = 'src/vs/workbench/contrib/sidexChat/nested/widget.ts';
+	const scm = 'src/vs/workbench/contrib/scm/browser/git.contribution.ts';
+	try {
+		for (const file of [chat, scm]) {
+			const filename = path.join(root, file);
+			await fs.mkdir(path.dirname(filename), { recursive: true });
+			await fs.writeFile(filename, "element.title = 'Example title';");
+		}
+		assert.deepEqual(
+			findUnlocalizedUi(root).map(({ file, message }) => ({ file, message })),
+			[chat, scm].map(file => ({ file, message: 'Example title' }))
+		);
+	} finally {
+		await fs.rm(root, { recursive: true, force: true });
+	}
+});
 
 test('NLS extraction parses escaped literals and static concatenation without touching comments or prose', () => {
 	const source = String.raw`
