@@ -170,7 +170,12 @@ mod tests {
 
     #[test]
     fn parse_path_works() {
-        let info = parse_path("/home/user/file.rs");
+        let path = if cfg!(windows) {
+            r"C:\home\user\file.rs"
+        } else {
+            "/home/user/file.rs"
+        };
+        let info = parse_path(path);
         assert_eq!(info.base, "file.rs");
         assert_eq!(info.ext, "rs");
         assert_eq!(info.name, "file");
@@ -179,14 +184,22 @@ mod tests {
 
     #[test]
     fn normalize_removes_dots() {
-        let n = normalize_path("/a/b/../c/./d");
-        assert_eq!(n, "/a/c/d");
+        let (input, expected) = if cfg!(windows) {
+            (r"C:\a\b\..\c\.\d", r"C:\a\c\d")
+        } else {
+            ("/a/b/../c/./d", "/a/c/d")
+        };
+        assert_eq!(normalize_path(input), expected);
     }
 
     #[test]
     fn join_paths_works() {
-        let joined = join_paths("/home", &["user", "file.txt"]);
-        assert_eq!(joined, "/home/user/file.txt");
+        let (base, expected) = if cfg!(windows) {
+            (r"C:\home", r"C:\home\user\file.txt")
+        } else {
+            ("/home", "/home/user/file.txt")
+        };
+        assert_eq!(join_paths(base, &["user", "file.txt"]), expected);
     }
 
     #[test]

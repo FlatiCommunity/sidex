@@ -22,8 +22,5 @@ memchr = { workspace = true }
 sidex-context = { workspace = true }
 urlencoding = "2"
 
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
-
 [dev-dependencies]
 tempfile = "3"

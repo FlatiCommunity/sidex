@@ -292,9 +292,10 @@ pub fn update_session_archive(db: &Database, session_id: &str, archived: bool) -
 mod tests {
     use super::*;
 
-    fn test_db() -> Database {
-        let tmp = tempfile::TempDir::new().unwrap();
-        Database::open(&tmp.path().join("test.db")).unwrap()
+    fn test_db() -> (tempfile::TempDir, Database) {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Database::open(&tmp.path().join("test.db")).unwrap();
+        (tmp, db)
     }
 
     fn now() -> i64 {
@@ -306,7 +307,7 @@ mod tests {
 
     #[test]
     fn create_and_list_sessions() {
-        let db = test_db();
+        let (_tmp, db) = test_db();
         let ts = now();
         create_session(
             &db,
@@ -332,7 +333,7 @@ mod tests {
 
     #[test]
     fn save_and_load_messages() {
-        let db = test_db();
+        let (_tmp, db) = test_db();
         let ts = now();
         create_session(
             &db,
@@ -390,7 +391,7 @@ mod tests {
 
     #[test]
     fn delete_session_removes_messages() {
-        let db = test_db();
+        let (_tmp, db) = test_db();
         let ts = now();
         create_session(
             &db,
@@ -429,7 +430,7 @@ mod tests {
 
     #[test]
     fn search_finds_by_title_and_content() {
-        let db = test_db();
+        let (_tmp, db) = test_db();
         let ts = now();
         create_session(
             &db,
@@ -483,7 +484,7 @@ mod tests {
 
     #[test]
     fn save_session_upserts() {
-        let db = test_db();
+        let (_tmp, db) = test_db();
         let ts = now();
         let mut session = ChatSession {
             id: "s1".into(),
@@ -510,7 +511,7 @@ mod tests {
 
     #[test]
     fn workspace_scoping() {
-        let db = test_db();
+        let (_tmp, db) = test_db();
         let ts = now();
         create_session(
             &db,
@@ -551,7 +552,7 @@ mod tests {
 
     #[test]
     fn update_title() {
-        let db = test_db();
+        let (_tmp, db) = test_db();
         let ts = now();
         create_session(
             &db,

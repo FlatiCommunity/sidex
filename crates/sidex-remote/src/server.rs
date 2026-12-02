@@ -437,18 +437,25 @@ impl SideXServer {
             .and_then(|v| serde_json::from_value(v.clone()).ok())
             .unwrap_or_default();
 
-        let mut cmd = Command::new("sh");
-        cmd.arg("-c").arg(command);
+        #[cfg(windows)]
+        let mut cmd = {
+            let mut cmd = Command::new("cmd.exe");
+            cmd.args(["/D", "/S", "/C"])
+                .raw_arg(format!("\"{command}\""))
+                .creation_flags(0x0800_0000);
+            cmd
+        };
+        #[cfg(not(windows))]
+        let mut cmd = {
+            let mut cmd = Command::new("sh");
+            cmd.args(["-c", command]);
+            cmd
+        };
         if let Some(dir) = cwd {
             cmd.current_dir(dir);
         }
         for (k, v) in &env {
             cmd.env(k, v);
-        }
-
-        #[cfg(windows)]
-        {
-            cmd.creation_flags(0x0800_0000);
         }
 
         match cmd.output().await {
@@ -787,12 +794,15 @@ mod tests {
             jsonrpc: "2.0".to_string(),
             id: 2,
             method: "exec/run".to_string(),
-            params: serde_json::json!({ "command": "echo hello" }),
+            params: serde_json::json!({ "command": "echo hello && echo next" }),
         };
         let resp = server.handle(req).await;
         assert!(resp.error.is_none());
         let result = resp.result.unwrap();
-        assert!(result["stdout"].as_str().unwrap().contains("hello"));
+        let stdout = result["stdout"].as_str().unwrap();
+        assert!(stdout.contains("hello"));
+        assert!(stdout.contains("next"));
+        assert_eq!(result["exit_code"], 0);
     }
 
     #[tokio::test]

@@ -110,11 +110,12 @@ mod tests {
     fn test_shell() {
         let dir = tempfile::tempdir().unwrap();
         let resp = execute(
-            &req("shell", r#"{"command":"echo hello-sidex"}"#),
+            &req("shell", r#"{"command":"echo hello-sidex && echo next"}"#),
             &ctx(dir.path()),
         );
         assert!(resp.error.is_empty(), "{}", resp.error);
         assert!(resp.output.contains("hello-sidex"));
+        assert!(resp.output.contains("next"));
     }
 
     #[test]

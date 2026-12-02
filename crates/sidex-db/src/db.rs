@@ -3,10 +3,10 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use rusqlite::Connection;
+use rusqlite::{Connection, TransactionBehavior};
 
 /// Current schema version. Bump when adding migrations.
-pub const CURRENT_SCHEMA_VERSION: u32 = 4;
+pub const CURRENT_SCHEMA_VERSION: u32 = 5;
 
 /// Wraps a `SQLite` connection and ensures schema migrations run on open.
 pub struct Database {
@@ -91,17 +91,23 @@ impl Database {
             return Ok(());
         }
 
-        if current < 1 {
+        if current < 1 && target_version >= 1 {
             self.migration_v1()?;
         }
-        if current < 2 {
+        if current < 2 && target_version >= 2 {
             self.migration_v2()?;
         }
-        if current < 3 {
+        if current < 3 && target_version >= 3 {
             self.migration_v3()?;
         }
-        if current < 4 {
+        if current < 4 && target_version >= 4 {
             self.migration_v4()?;
+        }
+        if current < 5 && target_version >= 5 {
+            self.migration_v5()?;
+            if target_version == 5 {
+                return Ok(());
+            }
         }
 
         self.conn
@@ -356,6 +362,60 @@ impl Database {
         Ok(())
     }
 
+    /// V5: восстанавливает таблицы чатов и обновляет базы со старой схемой чатов.
+    fn migration_v5(&mut self) -> Result<()> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .context("begin migration v5")?;
+        tx.execute_batch(
+            "
+            CREATE TABLE IF NOT EXISTS chat_sessions (
+                id            TEXT PRIMARY KEY,
+                title         TEXT NOT NULL DEFAULT 'Untitled',
+                created_at    INTEGER NOT NULL,
+                updated_at    INTEGER NOT NULL,
+                model         TEXT NOT NULL DEFAULT '',
+                mode          TEXT NOT NULL DEFAULT 'agent',
+                workspace     TEXT NOT NULL DEFAULT '',
+                message_count INTEGER NOT NULL DEFAULT 0,
+                pinned        INTEGER NOT NULL DEFAULT 0,
+                archived      INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS chat_messages (
+                id           TEXT PRIMARY KEY,
+                session_id   TEXT NOT NULL REFERENCES chat_sessions(id),
+                role         TEXT NOT NULL,
+                content      TEXT NOT NULL DEFAULT '',
+                tool_calls   TEXT,
+                tool_call_id TEXT,
+                created_at   INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_chat_sessions_workspace
+                ON chat_sessions(workspace, updated_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_chat_messages_session
+                ON chat_messages(session_id, created_at ASC);
+            ",
+        )
+        .context("create chat tables")?;
+
+        for column in ["pinned", "archived"] {
+            let exists: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('chat_sessions') WHERE name = ?1)",
+                [column],
+                |row| row.get(0),
+            )?;
+            if !exists {
+                tx.execute_batch(&format!(
+                    "ALTER TABLE chat_sessions ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0"
+                ))?;
+            }
+        }
+
+        tx.pragma_update(None, "user_version", 5)?;
+        tx.commit().context("commit migration v5")
+    }
+
     fn table_exists(conn: &Connection, name: &str) -> Result<bool> {
         let count: i64 = conn
             .query_row(
@@ -392,6 +452,45 @@ mod tests {
         let tmp = tempfile::TempDir::new().unwrap();
         let db = Database::open(&tmp.path().join("test.db")).unwrap();
         assert_eq!(db.schema_version().unwrap(), CURRENT_SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn migration_v5_preserves_legacy_chat_sessions() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let path = tmp.path().join("test.db");
+        let mut legacy = Database {
+            conn: Connection::open(&path).unwrap(),
+            path: path.clone(),
+        };
+        legacy.migrate(4).unwrap();
+        legacy
+            .conn()
+            .execute_batch(
+                "
+                CREATE TABLE chat_sessions (
+                    id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL,
+                    model TEXT NOT NULL,
+                    mode TEXT NOT NULL,
+                    workspace TEXT NOT NULL,
+                    message_count INTEGER NOT NULL
+                );
+                INSERT INTO chat_sessions VALUES ('s1', 'Saved chat', 1, 1, '', 'agent', 'ws', 0);
+                ",
+            )
+            .unwrap();
+        drop(legacy);
+
+        let db = Database::open(&path).unwrap();
+        let sessions = crate::list_sessions(&db, "ws", 10).unwrap();
+        assert_eq!(db.schema_version().unwrap(), CURRENT_SCHEMA_VERSION);
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].title, "Saved chat");
+        assert!(!sessions[0].pinned);
+        assert!(!sessions[0].archived);
+        assert!(crate::load_messages(&db, "s1").unwrap().is_empty());
     }
 
     #[test]

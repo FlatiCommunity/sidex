@@ -6539,7 +6539,6 @@ dependencies = [
  "anyhow",
  "globset",
  "ignore",
- "libc",
  "memchr",
  "regex",
  "reqwest 0.12.28",

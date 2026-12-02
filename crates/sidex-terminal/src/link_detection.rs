@@ -249,21 +249,13 @@ fn detect_absolute_paths(text: &str, row: u16, links: &mut Vec<TerminalLink>) {
     let mut search_from = 0;
     while search_from < text.len() {
         let remaining = &text[search_from..];
-        let start = if cfg!(target_os = "windows") {
-            remaining
-                .find(|c: char| c.is_ascii_alphabetic())
-                .and_then(|i| {
-                    if remaining.get(i + 1..i + 3) == Some(":\\") {
-                        Some(i)
-                    } else {
-                        None
-                    }
-                })
-        } else {
-            remaining
-                .find('/')
-                .filter(|&i| i == 0 || !remaining.as_bytes()[i - 1].is_ascii_alphanumeric())
-        };
+        let bytes = remaining.as_bytes();
+        let start = remaining.char_indices().find_map(|(i, c)| {
+            let at_boundary = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+            let windows_drive =
+                c.is_ascii_alphabetic() && matches!(bytes.get(i + 1..i + 3), Some(b":\\" | b":/"));
+            (at_boundary && (c == '/' || windows_drive)).then_some(i)
+        });
 
         let Some(rel_start) = start else {
             break;
@@ -398,6 +390,15 @@ mod tests {
             .collect();
         assert!(!path_links.is_empty());
         assert!(path_links[0].url.starts_with("/usr/local/bin/app.rs"));
+    }
+
+    #[test]
+    fn detect_windows_drive_path_after_text() {
+        let cells = cells_from_str(r"Error in C:\src\app.rs");
+        let links = detect_links(&cells);
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].kind, LinkKind::FilePath);
+        assert_eq!(links[0].url, r"C:\src\app.rs");
     }
 
     #[test]
