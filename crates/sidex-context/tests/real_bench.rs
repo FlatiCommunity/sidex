@@ -1,4 +1,4 @@
-use sidex_context::{chunk_directory, ChunkKind};
+use sidex_context::{chunk_directory, ChunkKind, IncrementalIndexer};
 use std::collections::HashMap;
 use std::path::Path;
 use std::time::Instant;
@@ -92,4 +92,66 @@ fn bench_chunk_go_server() {
 
     assert!(!chunks.is_empty(), "should find chunks in Go server");
     assert!(elapsed.as_millis() < 10000, "should complete in under 10s");
+}
+
+#[test]
+fn bench_index_and_search_generated_workspace() {
+    const FILES: usize = 128;
+    const SAMPLES: usize = 5;
+    let workspace = tempfile::tempdir().unwrap();
+    for file in 0..FILES {
+        let symbol = if file == 73 {
+            "sentinelprobe"
+        } else {
+            "record"
+        };
+        let source = format!(
+            "pub fn {symbol}() -> usize {{ {file} }}\npub fn helper() -> usize {{ {file} + 1 }}\n"
+        );
+        std::fs::write(workspace.path().join(format!("file_{file:03}.rs")), source).unwrap();
+    }
+
+    let mut index_samples = Vec::with_capacity(SAMPLES);
+    let mut search_samples = Vec::with_capacity(SAMPLES);
+    for sample in 0..=SAMPLES {
+        let mut index = IncrementalIndexer::new(workspace.path());
+        let start = Instant::now();
+        let stats = index.full_index().unwrap();
+        let index_elapsed = start.elapsed();
+        assert_eq!(stats.files_indexed, FILES);
+        assert!(stats.chunks_indexed >= FILES * 2);
+        assert_eq!(index.chunk_count(), stats.chunks_indexed);
+
+        let start = Instant::now();
+        let hits = index.search("sentinelprobe", 10);
+        let search_elapsed = start.elapsed();
+        assert!(!hits.is_empty());
+        assert_eq!(hits[0].0.name.as_deref(), Some("sentinelprobe"));
+        assert!(hits.iter().all(|(chunk, score)| {
+            chunk.file_path == "file_073.rs" && score.is_finite() && *score > 0.0
+        }));
+        let common = index.search("record", 10);
+        assert_eq!(common.len(), 10);
+        assert!(common.windows(2).all(|pair| pair[0].1 >= pair[1].1));
+        assert!(index.search("absenttoken", 10).is_empty());
+
+        if sample != 0 {
+            index_samples.push(index_elapsed);
+            search_samples.push(search_elapsed);
+        }
+    }
+
+    // Первый прогон служит прогревом. Временные показатели информационные.
+    for (name, mut samples) in [
+        ("index/128-files", index_samples),
+        ("bm25/rare-symbol", search_samples),
+    ] {
+        samples.sort_unstable();
+        eprintln!(
+            "{name}: median={:?}, min={:?}, max={:?}, samples={SAMPLES}",
+            samples[SAMPLES / 2],
+            samples[0],
+            samples[SAMPLES - 1]
+        );
+    }
 }

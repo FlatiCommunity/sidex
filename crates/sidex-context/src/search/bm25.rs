@@ -16,6 +16,8 @@ pub struct Bm25Index {
     chunks: Vec<Chunk>,
     /// term → list of (`chunk_index`, `term_frequency`)
     inverted: HashMap<String, Vec<(usize, f64)>>,
+    /// Длины документов в тех же токенах, которые используются в postings.
+    doc_lengths: Vec<usize>,
     /// Average document length (in tokens)
     avg_dl: f64,
     /// Number of documents
@@ -34,6 +36,7 @@ impl Bm25Index {
         Self {
             chunks: Vec::new(),
             inverted: HashMap::new(),
+            doc_lengths: Vec::new(),
             avg_dl: 0.0,
             n: 0,
         }
@@ -50,7 +53,7 @@ impl Bm25Index {
         }
 
         let mut inverted: HashMap<String, Vec<(usize, f64)>> = HashMap::new();
-        let mut total_len = 0usize;
+        let mut doc_lengths = Vec::with_capacity(n);
 
         for (idx, chunk) in chunks.iter().enumerate() {
             let tokens = tokenize(
@@ -65,7 +68,7 @@ impl Bm25Index {
             } else {
                 doc_len
             };
-            total_len += effective_len;
+            doc_lengths.push(effective_len);
 
             let mut term_freq: HashMap<String, usize> = HashMap::new();
             for token in &tokens {
@@ -73,16 +76,16 @@ impl Bm25Index {
             }
 
             for (term, count) in term_freq {
-                let tf = count as f64 / effective_len.max(1) as f64;
-                inverted.entry(term).or_default().push((idx, tf));
+                inverted.entry(term).or_default().push((idx, count as f64));
             }
         }
 
-        let avg_dl = total_len as f64 / n as f64;
+        let avg_dl = doc_lengths.iter().sum::<usize>() as f64 / n as f64;
 
         Self {
             chunks,
             inverted,
+            doc_lengths,
             avg_dl,
             n,
         }
@@ -107,7 +110,7 @@ impl Bm25Index {
             let idf = ((self.n as f64 - df + 0.5) / (df + 0.5) + 1.0).ln();
 
             for &(chunk_idx, tf) in postings {
-                let doc_len = self.chunks[chunk_idx].content.split_whitespace().count() as f64;
+                let doc_len = self.doc_lengths[chunk_idx] as f64;
                 let numerator = tf * (K1 + 1.0);
                 let denominator = tf + K1 * (1.0 - B + B * doc_len / self.avg_dl);
                 let score = idf * numerator / denominator;
@@ -117,7 +120,7 @@ impl Bm25Index {
         }
 
         let mut results: Vec<(usize, f64)> = scores.into_iter().collect();
-        results.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        results.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         results.truncate(limit);
 
         results
@@ -179,6 +182,7 @@ impl Bm25Index {
             } else {
                 doc_len
             };
+            self.doc_lengths.push(effective_len);
 
             let mut term_freq: HashMap<String, usize> = HashMap::new();
             for token in &tokens {
@@ -186,30 +190,17 @@ impl Bm25Index {
             }
 
             for (term, count) in term_freq {
-                let tf = count as f64 / effective_len.max(1) as f64;
-                self.inverted.entry(term).or_default().push((idx, tf));
+                self.inverted
+                    .entry(term)
+                    .or_default()
+                    .push((idx, count as f64));
             }
         }
 
         self.chunks.extend(new_chunks);
         self.n = self.chunks.len();
         if self.n > 0 {
-            let total_len: usize = self
-                .chunks
-                .iter()
-                .map(|c| {
-                    let toks = c
-                        .content
-                        .split(|ch: char| !ch.is_alphanumeric() && ch != '_')
-                        .filter(|w| w.len() >= 2)
-                        .count();
-                    if matches!(c.kind, ChunkKind::Module | ChunkKind::Import) {
-                        toks.max(30)
-                    } else {
-                        toks
-                    }
-                })
-                .sum();
+            let total_len: usize = self.doc_lengths.iter().sum();
             self.avg_dl = total_len as f64 / self.n as f64;
         }
     }
@@ -238,10 +229,17 @@ fn tokenize(content: &str, name: Option<&str>, file_path: &str, kind: &ChunkKind
     }
 
     if is_definition {
-        for part in file_path.split('/') {
-            let p = part.to_lowercase();
-            if p.len() >= 2 && !p.contains('.') {
-                tokens.push(p);
+        for part in file_path.split(['/', '\\']) {
+            // Имя файла тоже несёт смысл: git.rs и shell.rs должны участвовать в поиске.
+            let stem = part.rsplit_once('.').map_or(part, |(stem, _)| stem);
+            if stem.len() >= 2 {
+                tokens.push(stem.to_lowercase());
+                split_camel_snake(stem, &mut tokens);
+                if stem != part {
+                    // Имя файла, как и имя символа, является сильным сигналом релевантности.
+                    tokens.push(stem.to_lowercase());
+                    tokens.push(stem.to_lowercase());
+                }
             }
         }
     }
@@ -379,6 +377,54 @@ mod tests {
         let results = index.search("auth handler", 10);
         assert!(!results.is_empty());
         assert!(results[0].0.file_path.contains("auth"));
+    }
+
+    #[test]
+    fn test_path_tokens_are_platform_independent() {
+        let unix = tokenize(
+            "fn run() {}",
+            Some("run"),
+            "src/tools/git.rs",
+            &ChunkKind::Function,
+        );
+        let windows = tokenize(
+            "fn run() {}",
+            Some("run"),
+            r"src\tools\git.rs",
+            &ChunkKind::Function,
+        );
+        assert_eq!(unix, windows);
+        assert!(unix.contains(&"tools".to_string()));
+        assert!(unix.contains(&"git".to_string()));
+    }
+
+    #[test]
+    fn test_incremental_scores_match_full_build() {
+        let chunks = vec![
+            make_chunk("parse_json", "fn parse_json() {}", "src/parser.rs"),
+            make_chunk(
+                "render",
+                "fn render() { parse_json(); }",
+                r"src\renderer.rs",
+            ),
+            make_chunk("parse_csv", "fn parse_csv() {}", "src/parser.rs"),
+        ];
+        let full = Bm25Index::build(chunks.clone());
+        let mut incremental = Bm25Index::build(vec![chunks[0].clone()]);
+        incremental.add_chunks(chunks[1..].to_vec());
+        for query in ["parse", "json", "parser", "render"] {
+            let expected: Vec<_> = full
+                .search(query, 10)
+                .into_iter()
+                .map(|(c, s)| (&c.id, s))
+                .collect();
+            let actual: Vec<_> = incremental
+                .search(query, 10)
+                .into_iter()
+                .map(|(c, s)| (&c.id, s))
+                .collect();
+            assert_eq!(actual, expected);
+        }
     }
 
     #[test]

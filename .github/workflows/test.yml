@@ -87,6 +87,15 @@ jobs:
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Install NASM
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command nasm -ErrorAction SilentlyContinue)) {
+            choco install nasm --no-progress --yes
+          }
+          nasm -version
+
       - name: Rust cache
         uses: swatinem/rust-cache@v2
         with:
@@ -94,4 +103,4 @@ jobs:
           key: test-${{ matrix.os }}
 
       - name: Run tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+        run: cargo test --manifest-path src-tauri/Cargo.toml -p sidex -p sidex-text -p sidex-context --locked

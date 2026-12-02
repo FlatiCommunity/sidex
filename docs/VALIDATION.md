@@ -16,6 +16,8 @@ npm run test:browser
 
 `npm run check` runs TypeScript checks, source-level tests, and localization validation. Browser tests use a temporary Vite preview server. Set `SIDEX_TEST_BROWSER` to use an installed Chromium executable. Production localization validation checks the emitted message index against the current source inventory.
 
+The Python WSL helper tests require Linux paths and filesystem semantics. Run them on Linux (or inside a WSL distribution); they are explicitly skipped on other hosts.
+
 ## Native and transport
 
 ```sh
@@ -30,6 +32,28 @@ bash scripts/tests/ssh-integration.sh
 The SSH fixture requires OpenSSH client/server, Python 3, Cargo, and an appropriate local test account. It creates a disposable server, keys and agent, exercises host-key checks, binary SFTP, forwarding and PTY behavior, and cleans up its own resources. It does not require changing personal SSH configuration.
 
 The native library tests include CLI parsing, pending window-target isolation, and native command helpers. A full library test build requires space for the Tauri test binary. The CI workflows also run broader lint and platform checks.
+
+## Go AI server
+
+From `sidexai/sidex-server`, with Go 1.26 and a working C compiler for CGO:
+
+```sh
+go test -tags fts5 ./...
+```
+
+The SQLite and tree-sitter dependencies require CGO. On Windows, use a compatible C toolchain available through `PATH`. The `internal/paths` and `internal/memdir` suites can also run independently without that compiler.
+
+## Performance and correctness benchmarks
+
+Run the optimized benchmarks with one test thread to reduce measurement noise:
+
+```sh
+cargo test -p sidex-text --test editor_bench --locked --release -- --nocapture --test-threads=1
+cargo test -p sidex-context --test real_bench --locked --release -- --nocapture --test-threads=1
+cargo run -p sidex-context --bin format_bench --locked --release
+```
+
+The editor workload covers loading a 100,000-line Unicode document, applying 1,000 edits with an immutable snapshot, literal and regex search with 5,000 matches, and sparse diff of 10,000 lines. The context workload adds a generated 128-file Rust workspace, full indexing and BM25 retrieval alongside the real-crate chunking tests. New workloads validate results on every iteration and report the median, minimum and maximum of five samples after one warm-up; fixture preparation is excluded. The tests workflow runs both crates on its platform matrix. Treat the timings as machine-specific observations, not fixed CI latency thresholds. Compare repeated release runs on the same machine and toolchain. The format benchmark reports estimated token counts, not actual tokenizer output.
 
 ## Desktop acceptance
 
