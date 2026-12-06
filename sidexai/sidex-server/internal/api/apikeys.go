@@ -208,8 +208,8 @@ func (h *Handler) clientFor(model, userID string) *ai.Client {
 	client := h.aiClient.WithModel(model)
 
 	provider := ai.ProviderFromModelID(client.Model())
-	if provider == "" {
-		return client
+	if ai.LocalProviderDisabled(provider) {
+		return client.WithUnavailableProvider(provider)
 	}
 	if cfg, ok := ai.LocalProviderConfig(provider); ok {
 		return client.WithProviderConfig(cfg)
@@ -218,6 +218,9 @@ func (h *Handler) clientFor(model, userID string) *ai.Client {
 		if cfg, err := h.GetProviderConfig(userID, provider); err == nil {
 			return client.WithProviderConfig(cfg)
 		}
+	}
+	if ai.LocalProviderDisabled("openrouter") {
+		return client.WithUnavailableProvider("openrouter")
 	}
 	return client
 }

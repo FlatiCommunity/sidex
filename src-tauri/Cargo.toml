@@ -60,6 +60,7 @@ dotenvy = "0.15"
 md5 = "0.8"
 uuid = { version = "1", features = ["v4"] }
 rand = "0.10"
+zeroize = "1"
 chrono = "0.4"
 
 # Path utilities
@@ -125,6 +126,9 @@ sidex-context = { path = "../crates/sidex-context" }
 tree-sitter = { workspace = true }
 tree-sitter-rust = "0.24"
 urlencoding = "2.1.3"
+
+[dev-dependencies]
+tempfile = "3"
 
 [target.'cfg(windows)'.dependencies]
 tauri-plugin-single-instance = "=2.5.5"

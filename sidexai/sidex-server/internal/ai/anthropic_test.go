@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestAnthropicModelID(t *testing.T) {
@@ -233,6 +234,35 @@ func TestRemoteProviderWithoutKeyIsRejected(t *testing.T) {
 	t.Setenv("SIDEX_PROVIDER_OPENAI_KEY", "")
 	if _, ok := LocalProviderConfig("openai"); ok {
 		t.Error("a remote provider with no key must not resolve")
+	}
+}
+
+func TestLocalProviderExplicitDisablePreventsFallback(t *testing.T) {
+	t.Setenv("SIDEX_PROVIDER_ANTHROPIC_KEY", "synthetic-key")
+	t.Setenv("SIDEX_PROVIDER_ANTHROPIC_DISABLED", "1")
+	t.Setenv("SIDEX_PROVIDER_OLLAMA_BASE_URL", "http://127.0.0.1:11434/v1")
+	t.Setenv("SIDEX_PROVIDER_OLLAMA_DISABLED", "1")
+	for _, provider := range []string{"anthropic", "ollama"} {
+		if _, ok := LocalProviderConfig(provider); ok {
+			t.Errorf("explicitly disabled provider %s must not resolve", provider)
+		}
+	}
+}
+
+func TestLocalProviderUnavailableClientRejectsRequests(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("an unavailable client must not make an HTTP request")
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer server.Close()
+	t.Setenv("OPENROUTER_BASE_URL", server.URL)
+	t.Setenv("COMPLETION_SERVER_URL", server.URL)
+	client := NewClient().WithUnavailableProvider("deepseek").WithModel("deepseek/chat")
+	if err := client.StreamChat(nil, nil, "", func(StreamChunk) {}); err == nil || !strings.Contains(err.Error(), "unavailable") {
+		t.Errorf("expected unavailable error, got %v", err)
+	}
+	if _, err := client.CompleteWithTimeout(CompletionRequest{}, time.Second); err == nil || !strings.Contains(err.Error(), "unavailable") {
+		t.Errorf("expected unavailable completion error, got %v", err)
 	}
 }
 

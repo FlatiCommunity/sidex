@@ -60,6 +60,9 @@ func completionServerURL() string {
 // CompleteVLLM sends a FIM request to a vLLM server using the OpenAI-compatible
 // API. Formats the prefix/suffix with Qwen FIM tokens.
 func (c *Client) CompleteVLLM(ctx context.Context, req CompletionRequest, maxTokens int) (CompletionResponse, error) {
+	if err := c.credentialError(); err != nil {
+		return CompletionResponse{}, err
+	}
 	serverURL := completionServerURL()
 	model := os.Getenv("COMPLETION_MODEL")
 	if model == "" {
@@ -142,6 +145,9 @@ func buildQwenFIMPrompt(req CompletionRequest) string {
 
 // Complete sends a fill-in-the-middle completion request via OpenRouter.
 func (c *Client) Complete(ctx context.Context, req CompletionRequest, model string, maxTokens int) (CompletionResponse, error) {
+	if err := c.credentialError(); err != nil {
+		return CompletionResponse{}, err
+	}
 	if completionServerURL() != "" {
 		return c.CompleteVLLM(ctx, req, maxTokens)
 	}

@@ -23,10 +23,15 @@ const (
 	envBaseURLSuffix   = "_BASE_URL"
 	envAuthModeSuffix  = "_AUTH"
 	envAccountIDSuffix = "_ACCOUNT_ID"
+	envDisabledSuffix  = "_DISABLED"
 )
 
 func envProviderVar(provider, suffix string) string {
 	return envProviderPrefix + strings.ToUpper(provider) + suffix
+}
+
+func LocalProviderDisabled(provider string) bool {
+	return os.Getenv(envProviderVar(provider, envDisabledSuffix)) == "1"
 }
 
 // LocalProviderConfig builds a ProviderConfig for `provider` from the
@@ -35,7 +40,7 @@ func envProviderVar(provider, suffix string) string {
 // A provider with a base URL but no key is still valid: that is how a loopback
 // server such as Ollama or LM Studio is configured.
 func LocalProviderConfig(provider string) (ProviderConfig, bool) {
-	if provider == "" {
+	if provider == "" || LocalProviderDisabled(provider) {
 		return ProviderConfig{}, false
 	}
 

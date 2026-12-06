@@ -363,6 +363,30 @@
       "sidexSettingsResetDefaults": "Сбросить к значениям по умолчанию",
       "sidexSettingsResetOriginsConfirmation": "Сбросить разрешённые источники к значениям по умолчанию?"
     },
+    "vs/workbench/contrib/sidexChat/browser/settings/sections/secretVaultSection": {
+      "sidexVaultTitle": "Хранилище KeePassXC",
+      "sidexVaultDescription": "Храните секреты SideX в локальной зашифрованной базе KDBX.",
+      "sidexVaultDesktopOnly": "Доступно только в настольном приложении.",
+      "sidexVaultLoading": "Ожидание статуса хранилища…",
+      "sidexVaultRefresh": "Обновить статус",
+      "sidexVaultFailed": "Операция с хранилищем завершилась ошибкой. Текущее состояние неизвестно. Обновите статус перед повторной попыткой.",
+      "sidexVaultRecovery": "Требуется восстановление",
+      "sidexVaultUnlocked": "Разблокировано",
+      "sidexVaultLocked": "Заблокировано",
+      "sidexVaultDisabled": "Не включено",
+      "sidexVaultStatus": "Статус: {0}",
+      "sidexVaultPath": "Путь к хранилищу: {0}",
+      "sidexVaultCleanup": "Не завершена очистка прежних секретов ({0}). Заблокируйте и разблокируйте хранилище, чтобы повторить очистку.",
+      "sidexVaultExternalEditing": "После блокировки хранилища в SideX файл можно открыть для просмотра в KeePassXC. Внешнее редактирование не поддерживается.",
+      "sidexVaultRecoveryDescription": "Существующее хранилище требует восстановления. Введите его мастер-пароль для восстановления. Создание недоступно.",
+      "sidexVaultMigration": "Создайте новое хранилище и перенесите существующие секреты. Храните мастер-пароль в безопасности: он необходим для разблокировки базы.",
+      "sidexVaultLock": "Заблокировать хранилище",
+      "sidexVaultMasterPassword": "Мастер-пароль",
+      "sidexVaultConfirmPassword": "Подтвердите мастер-пароль",
+      "sidexVaultPasswordMismatch": "Мастер-пароли не совпадают.",
+      "sidexVaultCreate": "Создать хранилище и перенести секреты",
+      "sidexVaultUnlock": "Разблокировать хранилище"
+    },
     "vs/workbench/contrib/sidexChat/browser/settings/sections/generalSection": {
       "sidexSettingsGeneral": "Общие",
       "sidexBuiltInAgent": "Включить встроенный агент SideX",
@@ -441,6 +465,7 @@
       "sidexSettingsInstantGrepDescription": "Использовать локальный индекс для быстрого grep по кодовой базе"
     },
     "vs/workbench/contrib/sidexChat/browser/settings/sections/modelsSection": {
+      "sidexSettingsCredentialsUnavailable": "Хранилище секретов недоступно. Разблокируйте его в разделе «Конфиденциальность» или устраните ошибку хранилища.",
       "sidexSettingsModels": "Модели",
       "sidexSettingsModelsDescription": "Добавляйте идентификаторы моделей, доступные у ваших провайдеров. Пока модель не добавлена здесь, она не включена.",
       "sidexSettingsSearchModels": "Поиск моделей",

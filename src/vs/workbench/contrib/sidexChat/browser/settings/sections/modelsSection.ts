@@ -1,5 +1,5 @@
 import type { SettingsSection } from '../sidexSettingsPanel.js';
-import { restartServer } from '../../localServer.js';
+import { restartServer, refreshServerAfterVaultChange } from '../../localServer.js';
 import { showConfirmDialog } from '../../components/confirmDialog.js';
 import { createProductMark, productMarkKind } from '../productMarks.js';
 import { createCustomDropdown, type DropdownOption } from '../sidexSettingsStyles.js';
@@ -33,6 +33,7 @@ interface ProviderStatusInfo {
 	label: string;
 	baseUrl: string;
 	configured: boolean;
+	credentialsUnavailable?: boolean;
 	enabled: boolean;
 	source: string | null;
 	keyless: boolean;
@@ -158,7 +159,10 @@ export class ModelsSection implements SettingsSection {
 			const statuses = ((await this._invoke('providers_status')) as ProviderStatusInfo[]) || [];
 			this._providerStatus = new Map(statuses.map(s => [s.id, s]));
 		} catch {
-			/* keep the last known status rather than blanking every card */
+			this._providerStatus = new Map(this._providerCatalog.map(p => [p.id, {
+				id: p.id, label: p.label, baseUrl: '', configured: false, credentialsUnavailable: true,
+				enabled: false, source: null, keyless: p.keyless, envVar: null
+			}]));
 		}
 	}
 
@@ -603,6 +607,7 @@ export class ModelsSection implements SettingsSection {
 		// toggle has to follow `enabled` or it can never be switched off.
 		const isEnabled = status?.enabled !== false;
 		const hasCredential = status?.configured ?? false;
+		const credentialsUnavailable = status?.credentialsUnavailable === true;
 		const isOn = isEnabled && hasCredential;
 		const toggle = document.createElement('div');
 		toggle.className = 'sidex-settings-toggle' + (isOn ? ' on' : '');
@@ -620,6 +625,12 @@ export class ModelsSection implements SettingsSection {
 		const descEl = document.createElement('div');
 		descEl.className = 'sidex-settings-row-description';
 		descEl.innerHTML = this._providerDescriptionHtml(config);
+		if (credentialsUnavailable) {
+			const unavailable = document.createElement('div');
+			unavailable.textContent = localize('sidexSettingsCredentialsUnavailable', 'Secret storage is unavailable. Unlock the vault in Privacy or resolve the storage error.');
+			unavailable.style.color = 'var(--vscode-editorWarning-foreground)';
+			descEl.appendChild(unavailable);
+		}
 		descEl.querySelectorAll('a').forEach(link => {
 			link.addEventListener('click', e => {
 				e.preventDefault();
@@ -681,6 +692,7 @@ export class ModelsSection implements SettingsSection {
 			wrapper.className = 'sidex-input-wrapper';
 			const input = document.createElement('input');
 			input.type = field.type;
+			input.disabled = credentialsUnavailable;
 			input.placeholder = field.placeholder;
 			if (field.required) {
 				input.setAttribute('aria-required', 'true');
@@ -733,6 +745,9 @@ export class ModelsSection implements SettingsSection {
 		row.appendChild(fieldsWrap);
 
 		toggle.addEventListener('click', async () => {
+			if (credentialsUnavailable) {
+				return;
+			}
 			if (isOn) {
 				await this._setProviderEnabled(config.id, false);
 				return;
@@ -1135,8 +1150,9 @@ export class ModelsSection implements SettingsSection {
 			await this._invoke('providers_save', { provider: config.id, apiKey, baseUrl });
 		} catch (e) {
 			return e instanceof Error ? e.message : String(e);
+		} finally {
+			await this._applyCredentialChange(true);
 		}
-		await this._applyCredentialChange();
 		return null;
 	}
 
@@ -1146,7 +1162,7 @@ export class ModelsSection implements SettingsSection {
 	 */
 	private _applyingCredentialChange = false;
 
-	private async _applyCredentialChange(): Promise<void> {
+	private async _applyCredentialChange(nativeRestarted = false): Promise<void> {
 		// Re-render can trigger blur handlers, so refuse to re-enter rather
 		// than restarting the server in a loop.
 		if (this._applyingCredentialChange) {
@@ -1154,20 +1170,24 @@ export class ModelsSection implements SettingsSection {
 		}
 		this._applyingCredentialChange = true;
 		try {
-			await this._doApplyCredentialChange();
+			await this._doApplyCredentialChange(nativeRestarted);
 		} finally {
 			this._applyingCredentialChange = false;
 		}
 	}
 
-	private async _doApplyCredentialChange(): Promise<void> {
+	private async _doApplyCredentialChange(nativeRestarted: boolean): Promise<void> {
 		// Re-rendering resets scroll to the top, which is jarring when the user
 		// is part-way down a long provider list.
 		const scroller = this._container?.closest('.sidex-settings-content') as HTMLElement | null;
 		const scrollTop = scroller?.scrollTop ?? 0;
 
 		try {
-			await restartServer();
+			if (nativeRestarted) {
+				await refreshServerAfterVaultChange();
+			} else {
+				await restartServer();
+			}
 		} catch {
 			/* the chat panel surfaces the disconnected state on its own */
 		}
@@ -1275,9 +1295,10 @@ export class ModelsSection implements SettingsSection {
 		}
 		try {
 			await this._invoke('providers_delete', { provider });
-			await this._applyCredentialChange();
 		} catch (e) {
 			console.error(`Failed to delete key for ${provider}:`, e);
+		} finally {
+			await this._applyCredentialChange(true);
 		}
 	}
 

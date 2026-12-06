@@ -84,8 +84,9 @@ type Client struct {
 	// longer be recovered from the model string alone.
 	provider string
 	// accountID is the ChatGPT account UUID for a Codex OAuth login.
-	accountID  string
-	httpClient *http.Client
+	accountID           string
+	unavailableProvider string
+	httpClient          *http.Client
 }
 
 // NewClient builds the default OpenRouter-backed client. OpenRouter is just
@@ -104,6 +105,9 @@ func NewClient() *Client {
 	baseURL := os.Getenv("OPENROUTER_BASE_URL")
 	if baseURL == "" {
 		baseURL = "https://openrouter.ai/api/v1"
+	}
+	if cfg, ok := LocalProviderConfig("openrouter"); ok {
+		apiKey, baseURL = cfg.APIKey, cfg.BaseURL
 	}
 
 	return &Client{
@@ -126,18 +130,19 @@ func (c *Client) WithModel(model string) *Client {
 		return c
 	}
 	return &Client{
-		apiKey:     c.apiKey,
-		baseURL:    c.baseURL,
-		authMode:   c.authMode,
-		provider:   c.provider,
-		accountID:  c.accountID,
-		model:      model,
-		httpClient: c.httpClient,
+		apiKey:              c.apiKey,
+		baseURL:             c.baseURL,
+		authMode:            c.authMode,
+		provider:            c.provider,
+		accountID:           c.accountID,
+		unavailableProvider: c.unavailableProvider,
+		model:               model,
+		httpClient:          c.httpClient,
 	}
 }
 
 func (c *Client) WithProviderConfig(cfg ProviderConfig) *Client {
-	if !cfg.Enabled || cfg.APIKey == "" || cfg.BaseURL == "" {
+	if !cfg.Enabled || cfg.BaseURL == "" || (cfg.APIKey == "" && !isLoopback(cfg.BaseURL)) {
 		return c
 	}
 	model := c.model
@@ -145,14 +150,30 @@ func (c *Client) WithProviderConfig(cfg ProviderConfig) *Client {
 		model = DirectModelID(model)
 	}
 	return &Client{
-		apiKey:     cfg.APIKey,
-		baseURL:    strings.TrimRight(cfg.BaseURL, "/"),
-		authMode:   cfg.AuthMode,
-		provider:   cfg.Provider,
-		accountID:  cfg.AccountID,
-		model:      model,
-		httpClient: c.httpClient,
+		apiKey:              cfg.APIKey,
+		baseURL:             strings.TrimRight(cfg.BaseURL, "/"),
+		authMode:            cfg.AuthMode,
+		provider:            cfg.Provider,
+		accountID:           cfg.AccountID,
+		unavailableProvider: c.unavailableProvider,
+		model:               model,
+		httpClient:          c.httpClient,
 	}
+}
+
+// WithUnavailableProvider prevents any request through a fallback client.
+func (c *Client) WithUnavailableProvider(provider string) *Client {
+	blocked := *c
+	blocked.apiKey = ""
+	blocked.unavailableProvider = provider
+	return &blocked
+}
+
+func (c *Client) credentialError() error {
+	if c.unavailableProvider != "" {
+		return fmt.Errorf("provider %s is unavailable; check secret storage and provider settings", c.unavailableProvider)
+	}
+	return nil
 }
 
 func (c *Client) Model() string {
@@ -204,6 +225,9 @@ func (c *Client) StreamChat(messages []Message, tools []ToolDef, systemPrompt st
 
 // StreamChatWithOptions streams a chat completion via OpenRouter (OpenAI-compatible SSE).
 func (c *Client) StreamChatWithOptions(messages []Message, tools []ToolDef, systemPrompt string, opts *StreamOptions, onChunk func(StreamChunk)) error {
+	if err := c.credentialError(); err != nil {
+		return err
+	}
 	// Anthropic's own API is not OpenAI-shaped; it needs the Messages API.
 	if c.provider == "" {
 		if p := ProviderFromModelID(c.model); p == "anthropic" || p == "openai" || p == "google" {

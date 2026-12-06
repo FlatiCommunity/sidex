@@ -16,9 +16,15 @@ log = "0.4"
 keyring = { version = "4.2", default-features = false, features = ["v1"] }
 rusqlite = { workspace = true }
 parking_lot = { workspace = true }
-
-[dev-dependencies]
+keepass = { version = "=0.18.7", features = ["save_kdbx4"] }
+rust-argon2 = "3.0"
+sha2 = "0.11"
+zeroize = "1"
+quick-xml = "0.42"
 tempfile = "3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 
 [lints]
 workspace = true

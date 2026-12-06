@@ -60,6 +60,9 @@ const SERVER_BIN: &str = "sidex-server";
 /// The running child, or `None` when the server could not be started.
 struct ServerProc {
     child: Option<Child>,
+    // Child awaiting its health check. It may already hold credentials, so
+    // shutdown must stop it just as it stops a healthy child.
+    starting_child: Option<Child>,
     port: u16,
     /// Why the server isn't up, for the UI to show verbatim: a missing
     /// binary, a spawn failure, a health check that never passed, or an
@@ -85,6 +88,7 @@ impl LocalServer {
         Self {
             inner: Mutex::new(ServerProc {
                 child: None,
+                starting_child: None,
                 port: 0,
                 error: None,
                 generation: 0,
@@ -185,7 +189,10 @@ impl LocalServer {
             // outgoing attempt sees it has been superseded and doesn't
             // "helpfully" restart the server we were just told to stop.
             p.generation = p.generation.wrapping_add(1);
-            if let Some(mut child) = p.child.take() {
+            for mut child in [p.child.take(), p.starting_child.take()]
+                .into_iter()
+                .flatten()
+            {
                 let _ = child.kill();
                 let _ = child.wait();
                 log::info!("[sidex-server] stopped");
@@ -378,7 +385,20 @@ fn spawn_and_confirm(
     generation: u64,
 ) -> Result<(), String> {
     let mut cmd = Command::new(bin);
+    // The resolved snapshot is authoritative for the managed child. Inherited
+    // provider variables must not resurrect credentials omitted by a locked vault.
+    for (name, _) in std::env::vars_os() {
+        if name
+            .to_string_lossy()
+            .to_ascii_uppercase()
+            .starts_with("SIDEX_PROVIDER_")
+        {
+            cmd.env_remove(name);
+        }
+    }
     cmd.env("SIDEX_PORT", port.to_string())
+        .env_remove("OPENROUTER_API_KEY")
+        .env_remove("OPENROUTER_BASE_URL")
         // No account, no tokens: the server only listens on loopback and
         // serves the single local user who launched it.
         .env("SIDEX_NO_AUTH", "1")
@@ -387,33 +407,37 @@ fn spawn_and_confirm(
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
 
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("failed to spawn {}: {e}", bin.display()))?;
-    pipe_logs(&mut child);
-
-    // Do not advertise this child as running until it answers /v1/health.
-    // Registering earlier made the workbench open a WebSocket to a port that
-    // was reserved but not serving (e.g. the process was blocked on a stale
-    // state.db lock).
-    if let Err(e) = wait_until_healthy(port) {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(e);
-    }
-
-    let mut orphan = Some(child);
-    server.with_proc(|p| {
-        if p.generation == generation {
-            p.child = orphan.take();
+    // Check the generation and register the process under the same lock.
+    // A concurrent vault lock/restart then either prevents the stale spawn
+    // or stops its child before acknowledging shutdown.
+    server.with_proc(|p| -> Result<(), String> {
+        if p.generation != generation || p.starting_child.is_some() {
+            return Err("superseded before startup".to_string());
         }
-    });
-    if let Some(mut leftover) = orphan {
-        let _ = leftover.kill();
-        let _ = leftover.wait();
-        return Err("superseded before startup finished".to_string());
-    }
-    Ok(())
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("failed to spawn {}: {e}", bin.display()))?;
+        pipe_logs(&mut child);
+        p.starting_child = Some(child);
+        Ok(())
+    })?;
+
+    // Keep the health-gated public endpoint while retaining a process handle
+    // for shutdown during startup.
+    let health = wait_until_healthy(port);
+    server.with_proc(|p| {
+        if p.generation != generation {
+            return Err("superseded before startup finished".to_string());
+        }
+        let mut child = p.starting_child.take().ok_or("starting child is missing")?;
+        if let Err(error) = health {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error);
+        }
+        p.child = Some(child);
+        Ok(())
+    })
 }
 
 /// Poll the child once it's expected to be up. If it dies on its own —
@@ -583,6 +607,13 @@ fn start(app: &AppHandle, server: &Arc<LocalServer>) {
     // then supersedes this attempt before it can register a child.
     let generation = server.with_proc(|p| {
         p.generation = p.generation.wrapping_add(1);
+        for mut child in [p.child.take(), p.starting_child.take()]
+            .into_iter()
+            .flatten()
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
         p.enabled = true;
         p.error = None;
         p.generation
@@ -602,7 +633,15 @@ fn start(app: &AppHandle, server: &Arc<LocalServer>) {
         return;
     };
 
-    kill_orphan_servers(&bin);
+    if !server.with_proc(|p| {
+        if p.generation != generation {
+            return false;
+        }
+        kill_orphan_servers(&bin);
+        true
+    }) {
+        return;
+    }
 
     // Reuse the port across restarts. Credentials are read at spawn, so
     // changing one restarts the server; moving it to a new port as well would
@@ -624,7 +663,15 @@ fn start(app: &AppHandle, server: &Arc<LocalServer>) {
             }
         }
     };
-    server.with_proc(|p| p.port = port);
+    if !server.with_proc(|p| {
+        if p.generation != generation {
+            return false;
+        }
+        p.port = port;
+        true
+    }) {
+        return;
+    }
 
     let provider_env = {
         let store = app.state::<Arc<SecretsStore>>();
@@ -735,6 +782,17 @@ mod tests {
             51234,
             "the port must survive shutdown so the restart can rebind it"
         );
+    }
+
+    #[test]
+    fn shutdown_reaps_child_that_is_still_starting() {
+        let server = LocalServer::new();
+        let child = spawn_long_lived();
+        server.with_proc(|p| p.starting_child = Some(child));
+        assert!(!server.is_running());
+        server.shutdown();
+        assert!(server.with_proc(|p| p.starting_child.is_none()));
+        assert!(!server.is_running());
     }
 
     /// A supervisor with no child reports as not running, and its endpoint

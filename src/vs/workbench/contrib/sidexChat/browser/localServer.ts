@@ -199,6 +199,18 @@ export async function restartServer(): Promise<IServerEndpoint> {
 	return cached;
 }
 
+/** Refresh after a native vault command has already restarted the sidecar. */
+export async function refreshServerAfterVaultChange(): Promise<void> {
+	if (inFlight) {
+		await inFlight;
+	}
+	settled = false;
+	resolved = false;
+	cached = { ...cached, running: false };
+	await resolveServerEndpoint();
+	window.dispatchEvent(new CustomEvent(SERVER_RESTARTED_EVENT));
+}
+
 /**
  * Resolve the WebSocket origin, honouring an explicit `sidex.chat.serverUrl`
  * override so a user can point the app at a server they run themselves.

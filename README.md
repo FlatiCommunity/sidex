@@ -20,6 +20,7 @@ This repository is [FlatiCommunity/sidex](https://github.com/FlatiCommunity/side
 | Remote files | Native SSH/SFTP workspaces and terminals; WSL Linux files and terminals on Windows. Local-only Git, indexing, debugger, and AI file operations are guarded in remote workspaces. |
 | Desktop | Multiple windows, startup paths, file associations, CLI diff, Windows launch forwarding, native menu routing, portable data directories, and platform-specific window decorations. |
 | AI | Optional local Go agent server and model settings. The server has a separate build step. |
+| Secrets | OS keyring by default; optional dedicated encrypted KeePassXC-compatible KDBX 4.1 storage. |
 
 SideX implements a subset of the VS Code extension host. An extension's successful installation does not establish compatibility with every API it uses. See [Extension compatibility](docs/EXTENSION_COMPATIBILITY.md) for the actual contract, shared-host limitations, and the distinction between native SSH/WSL files and a full remote extension host.
 
@@ -77,6 +78,8 @@ Run **Configure Display Language** from the command palette. English, Russian, S
 The translation validator checks every static workbench NLS call, placeholder compatibility, built-in extension manifests, and SideX/Git interface strings. The official catalogs are pinned to the VS Code 1.110 generation, with reviewed supplemental translations. This is complete coverage of the checked-in inventory for the three translated bundled languages; third-party extensions supply their own translations. See [Localization](docs/LOCALIZATION.md) for sources and maintenance commands.
 
 Open user settings from the command palette. The application uses its actual platform data directory, including portable mode. Settings updates preserve unrelated values, Unicode, JSONC comments, and symlinks to dotfiles; writes are atomic and failures are reported.
+
+SideX Settings → Privacy includes optional [KeePassXC-compatible secret storage](docs/SECRET_STORAGE.md), with explicit migration, unlock and lock controls.
 
 **Extensions: Select Extension Registry** chooses Open VSX, the optional SideX registry, or a custom HTTPS gallery. Custom asset origins can be allowed in the user-level `sidex.extensions.allowedGalleryOrigins` setting. Workspace settings cannot grant additional proxy origins.
 

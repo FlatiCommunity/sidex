@@ -8,6 +8,7 @@ import * as nls from '../../../../../../nls.js';
 import type { SettingsSection } from '../sidexSettingsPanel.js';
 import { createCustomDropdown } from '../sidexSettingsStyles.js';
 import { setLocalServerEnabled } from '../../localServer.js';
+import { SecretVaultSection } from './secretVaultSection.js';
 
 type TauriInvoke = ((cmd: string, args?: Record<string, unknown>) => Promise<unknown>) | null;
 
@@ -26,6 +27,7 @@ export class GeneralSection implements SettingsSection {
 	private _settings: SettingsData = {};
 	private _agentEnabled: boolean = true;
 	private _modelOptions: ModelOption[] = [];
+	private _secretVaultSection: SecretVaultSection | undefined;
 
 	constructor(invoke: TauriInvoke) {
 		this._invoke = invoke;
@@ -277,6 +279,8 @@ export class GeneralSection implements SettingsSection {
 			'sidex.general.dataSharing',
 			this._getSetting('dataSharing', true) as boolean
 		);
+		this._secretVaultSection?.dispose();
+		this._secretVaultSection = new SecretVaultSection(card, this._invoke);
 	}
 
 	/**
@@ -491,6 +495,8 @@ export class GeneralSection implements SettingsSection {
 	}
 
 	dispose(): void {
+		this._secretVaultSection?.dispose();
+		this._secretVaultSection = undefined;
 		this._container = null;
 	}
 }

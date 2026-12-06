@@ -7,9 +7,9 @@
 //! in the `sidex` crate); callers pick their own keys, there's no fixed
 //! namespace.
 //!
-//! See `storage` for the keyring-backed implementation and its `SQLite`
-//! fallback.
+//! See `storage` for the system keyring and the optional KeePassXC vault.
 
 pub mod storage;
+mod vault;
 
-pub use storage::{SecretStorage, StorageError};
+pub use storage::{SecretStorage, StorageError, VaultStatus};

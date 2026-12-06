@@ -729,9 +729,8 @@ pub fn run() {
             if let Err(err) = commands::profiles::initialize(app.handle()) {
                 log::warn!("profile storage disabled: {err}");
             }
-            if let Err(err) = commands::secrets::initialize(app.handle()) {
-                log::warn!("secret storage disabled: {err}");
-            }
+            commands::secrets::initialize(app.handle())
+                .map_err(|err| format!("could not initialize secret storage: {err}"))?;
 
             #[cfg(target_os = "macos")]
             {
@@ -907,6 +906,10 @@ pub fn run() {
             commands::secret_set,
             commands::secret_delete,
             commands::secret_keys,
+            commands::secret_vault_status,
+            commands::secret_vault_enable,
+            commands::secret_vault_unlock,
+            commands::secret_vault_lock,
             commands::get_os_info,
             commands::show_item_in_folder,
             commands::get_env,

@@ -665,6 +665,30 @@
       "sidexSettingsResetDefaults": "重置为默认值",
       "sidexSettingsResetOriginsConfirmation": "是否确定要将允许的源重置为默认值？"
     },
+    "vs/workbench/contrib/sidexChat/browser/settings/sections/secretVaultSection": {
+      "sidexVaultTitle": "KeePassXC 存储",
+      "sidexVaultDescription": "将 SideX 的机密信息存储在本地加密 KDBX 数据库中。",
+      "sidexVaultDesktopOnly": "仅在桌面应用中可用。",
+      "sidexVaultLoading": "正在等待保险库状态…",
+      "sidexVaultRefresh": "刷新状态",
+      "sidexVaultFailed": "保险库操作失败。当前存储状态未知。请刷新状态后重试。",
+      "sidexVaultRecovery": "需要恢复",
+      "sidexVaultUnlocked": "已解锁",
+      "sidexVaultLocked": "已锁定",
+      "sidexVaultDisabled": "未启用",
+      "sidexVaultStatus": "状态：{0}",
+      "sidexVaultPath": "保险库路径：{0}",
+      "sidexVaultCleanup": "尚有旧版机密信息待清理（{0}）。请锁定并重新解锁保险库以重试清理。",
+      "sidexVaultExternalEditing": "在 SideX 中锁定保险库后，可以在 KeePassXC 中打开文件进行查看。不支持外部编辑。",
+      "sidexVaultRecoveryDescription": "现有保险库需要恢复。请输入其主密码进行恢复。无法创建新保险库。",
+      "sidexVaultMigration": "创建新保险库并迁移现有机密信息。请妥善保管主密码，解锁数据库时需要使用它。",
+      "sidexVaultLock": "锁定保险库",
+      "sidexVaultMasterPassword": "主密码",
+      "sidexVaultConfirmPassword": "确认主密码",
+      "sidexVaultPasswordMismatch": "两次输入的主密码不一致。",
+      "sidexVaultCreate": "创建保险库并迁移机密信息",
+      "sidexVaultUnlock": "解锁保险库"
+    },
     "vs/workbench/contrib/sidexChat/browser/settings/sections/generalSection": {
       "sidexSettingsGeneral": "常规",
       "sidexBuiltInAgent": "启用内置 SideX 智能体",
@@ -764,6 +788,7 @@
       "sidexSettingsInstantGrepDescription": "使用本地索引在整个代码库中快速执行 grep 搜索"
     },
     "vs/workbench/contrib/sidexChat/browser/settings/sections/modelsSection": {
+      "sidexSettingsCredentialsUnavailable": "机密存储不可用。请在隐私设置中解锁保险库或解决存储错误。",
       "sidexSettingsModels": "模型",
       "sidexSettingsModelsDescription": "添加提供商所提供的模型 ID。只有在此添加后，模型才会启用。",
       "sidexSettingsSearchModels": "搜索你的模型",

@@ -665,6 +665,30 @@
       "sidexSettingsResetDefaults": "重設為預設值",
       "sidexSettingsResetOriginsConfirmation": "確定要將允許的來源重設為預設值嗎？"
     },
+    "vs/workbench/contrib/sidexChat/browser/settings/sections/secretVaultSection": {
+      "sidexVaultTitle": "KeePassXC 儲存空間",
+      "sidexVaultDescription": "將 SideX 的機密資訊儲存在本機加密 KDBX 資料庫中。",
+      "sidexVaultDesktopOnly": "僅在桌面應用程式中可用。",
+      "sidexVaultLoading": "正在等待保險庫狀態…",
+      "sidexVaultRefresh": "重新整理狀態",
+      "sidexVaultFailed": "保險庫操作失敗。目前的儲存狀態未知。請重新整理狀態後再試。",
+      "sidexVaultRecovery": "需要復原",
+      "sidexVaultUnlocked": "已解除鎖定",
+      "sidexVaultLocked": "已鎖定",
+      "sidexVaultDisabled": "未啟用",
+      "sidexVaultStatus": "狀態：{0}",
+      "sidexVaultPath": "保險庫路徑：{0}",
+      "sidexVaultCleanup": "仍有舊版機密資訊待清理（{0}）。請鎖定並重新解除鎖定保險庫以重試清理。",
+      "sidexVaultExternalEditing": "在 SideX 中鎖定保險庫後，可以在 KeePassXC 中開啟檔案進行檢視。不支援外部編輯。",
+      "sidexVaultRecoveryDescription": "現有保險庫需要復原。請輸入其主密碼進行復原。無法建立新保險庫。",
+      "sidexVaultMigration": "建立新保險庫並移轉現有機密資訊。請妥善保管主密碼，解除鎖定資料庫時需要使用它。",
+      "sidexVaultLock": "鎖定保險庫",
+      "sidexVaultMasterPassword": "主密碼",
+      "sidexVaultConfirmPassword": "確認主密碼",
+      "sidexVaultPasswordMismatch": "兩次輸入的主密碼不一致。",
+      "sidexVaultCreate": "建立保險庫並移轉機密資訊",
+      "sidexVaultUnlock": "解除鎖定保險庫"
+    },
     "vs/workbench/contrib/sidexChat/browser/settings/sections/generalSection": {
       "sidexSettingsGeneral": "一般",
       "sidexBuiltInAgent": "啟用內建 SideX 代理程式",
@@ -764,6 +788,7 @@
       "sidexSettingsInstantGrepDescription": "使用本機索引，快速對整個程式碼基底執行 grep 搜尋"
     },
     "vs/workbench/contrib/sidexChat/browser/settings/sections/modelsSection": {
+      "sidexSettingsCredentialsUnavailable": "機密儲存空間無法使用。請在隱私權設定中解鎖保險庫或解決儲存錯誤。",
       "sidexSettingsModels": "模型",
       "sidexSettingsModelsDescription": "新增提供者提供的模型識別碼。在此處新增之前，不會啟用任何模型。",
       "sidexSettingsSearchModels": "搜尋您的模型",
