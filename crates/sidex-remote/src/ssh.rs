@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use anyhow::{bail, Context, Result};
 use files::SftpClient;
 use russh::client;
-use russh_keys::key;
+use russh::keys::{self, key::PrivateKeyWithHashAlg, PublicKey};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -450,11 +450,10 @@ impl ClientHandler {
     }
 }
 
-#[async_trait::async_trait]
 impl client::Handler for ClientHandler {
     type Error = anyhow::Error;
 
-    async fn check_server_key(&mut self, server_key: &key::PublicKey) -> Result<bool> {
+    async fn check_server_key(&mut self, server_key: &PublicKey) -> Result<bool> {
         let info = known_hosts::inspect_host(&self.host, self.port, server_key)?;
         if let Some(probe) = &self.probe {
             *probe
@@ -528,11 +527,18 @@ async fn authenticate(
     auth: &SshAuth,
 ) -> Result<()> {
     let success = match auth {
-        SshAuth::Password(password) => session.authenticate_password(user, password).await?,
+        SshAuth::Password(password) => session
+            .authenticate_password(user, password)
+            .await?
+            .success(),
         SshAuth::KeyFile { path, passphrase } => {
-            let pair = russh_keys::load_secret_key(path, passphrase.as_deref())
+            let pair = keys::load_secret_key(path, passphrase.as_deref())
                 .with_context(|| format!("Loading SSH key {}", path.display()))?;
-            session.authenticate_publickey(user, Arc::new(pair)).await?
+            let hash = session.best_supported_rsa_hash().await?.flatten();
+            session
+                .authenticate_publickey(user, PrivateKeyWithHashAlg::new(Arc::new(pair), hash))
+                .await?
+                .success()
         }
         SshAuth::Agent => authenticate_agent(session, user).await?,
         SshAuth::KeyboardInteractive => {
@@ -550,11 +556,11 @@ async fn authenticate_agent(
     user: &str,
 ) -> Result<bool> {
     #[cfg(unix)]
-    let mut agent = russh_keys::agent::client::AgentClient::connect_env()
+    let mut agent = keys::agent::client::AgentClient::connect_env()
         .await
         .context("Could not connect to SSH_AUTH_SOCK")?;
     #[cfg(windows)]
-    let mut agent = russh_keys::agent::client::AgentClient::connect_named_pipe(
+    let mut agent = keys::agent::client::AgentClient::connect_named_pipe(
         std::env::var_os("SSH_AUTH_SOCK")
             .unwrap_or_else(|| std::ffi::OsString::from(r"\\.\pipe\openssh-ssh-agent")),
     )
@@ -569,10 +575,13 @@ async fn authenticate_agent(
         if identities.is_empty() {
             bail!("The SSH agent has no identities; add a key with ssh-add");
         }
-        for public_key in identities {
-            let (next_agent, accepted) = session.authenticate_future(user, public_key, agent).await;
-            agent = next_agent;
-            if accepted.context("SSH agent signing failed")? {
+        let hash = session.best_supported_rsa_hash().await?.flatten();
+        for identity in identities {
+            let public_key = identity.public_key().into_owned();
+            let accepted = session
+                .authenticate_publickey_with(user, public_key, hash, &mut agent)
+                .await;
+            if accepted.context("SSH agent signing failed")?.success() {
                 return Ok(true);
             }
         }
@@ -1191,7 +1200,10 @@ Host *.example.com
 
     #[test]
     fn known_host_unknown() {
-        let fake_key = key::KeyPair::generate_ed25519().clone_public_key().unwrap();
+        let fake_key = keys::PrivateKey::random(&mut rand::rng(), keys::Algorithm::Ed25519)
+            .unwrap()
+            .public_key()
+            .clone();
         let status = check_known_host("nonexistent.test", 22, &fake_key).unwrap();
         assert!(matches!(status, KnownHostStatus::Unknown { .. }));
     }

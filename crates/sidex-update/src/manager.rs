@@ -159,6 +159,12 @@ impl UpdateManager {
             .url
             .clone()
             .ok_or_else(|| UpdateError::MalformedManifest("manifest entry missing url".into()))?;
+        if self.inner.pubkey.is_none() {
+            return Err(UpdateError::SignatureInvalid(
+                "no update signing key configured".into(),
+            ));
+        }
+        let destination = self.artifact_path(&update)?;
 
         let start = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -175,7 +181,6 @@ impl UpdateManager {
         let cancel = Arc::new(AtomicBool::new(false));
         *self.inner.cancel.lock() = Some(cancel.clone());
 
-        let destination = self.artifact_path(&update);
         let observer = ProgressBridge {
             manager: self.clone(),
             update: update.clone(),
@@ -192,9 +197,12 @@ impl UpdateManager {
         let result = download::download(&self.inner.client, &job, &observer).await;
         *self.inner.cancel.lock() = None;
 
+        let result = match result {
+            Ok(path) => self.verify_signature(&path, &url).await.map(|()| path),
+            Err(error) => Err(error),
+        };
         match result {
             Ok(path) => {
-                self.verify_signature(&path, &url).await?;
                 *self.inner.last_artifact.lock() = Some(path);
                 self.transition(State::Ready {
                     update,
@@ -284,12 +292,12 @@ impl UpdateManager {
 
     async fn verify_signature(&self, artifact: &Path, url: &str) -> UpdateResult<()> {
         let Some(pubkey) = &self.inner.pubkey else {
-            log::warn!("no pubkey configured; skipping signature verification");
-            return Ok(());
+            return Err(UpdateError::SignatureInvalid(
+                "no update signing key configured".into(),
+            ));
         };
 
-        // Our release pipeline publishes `<url>.sig`; fall back gracefully
-        // if the sidecar is absent so dev/self-hosted builds still install.
+        // Every release must provide the signed sidecar.
         let sig_url = format!("{url}.sig");
         let sig = match self.inner.client.get(&sig_url).send().await {
             Ok(r) if r.status().is_success() => r.text().await?,
@@ -310,17 +318,38 @@ impl UpdateManager {
         signature::verify(pubkey, &sig, &payload)
     }
 
-    fn artifact_path(&self, update: &UpdateInfo) -> PathBuf {
-        let suffix = update
+    fn artifact_path(&self, update: &UpdateInfo) -> UpdateResult<PathBuf> {
+        fn valid_component(value: &str, max_len: usize) -> bool {
+            !value.is_empty()
+                && value.len() <= max_len
+                && !matches!(value, "." | "..")
+                && !value.ends_with('.')
+                && value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"._+-".contains(&byte))
+        }
+
+        let url = update
             .url
             .as_deref()
-            .and_then(|u| u.rsplit('/').next())
-            .filter(|name| !name.is_empty() && !name.contains(['?', '#']))
+            .ok_or_else(|| UpdateError::MalformedManifest("manifest entry missing url".into()))?;
+        let url = reqwest::Url::parse(url)
+            .map_err(|_| UpdateError::MalformedManifest("invalid artifact URL".into()))?;
+        let suffix = url
+            .path_segments()
+            .and_then(|mut segments| segments.next_back())
+            .filter(|name| !name.is_empty())
             .unwrap_or("sidex-update.bin");
-        self.inner
+        if !valid_component(&update.version, 64) || !valid_component(suffix, 180) {
+            return Err(UpdateError::MalformedManifest(
+                "unsafe update artifact filename".into(),
+            ));
+        }
+        Ok(self
+            .inner
             .config
             .cache_dir
-            .join(format!("{}-{}", update.version, suffix))
+            .join(format!("sidex-{}-{}", update.version, suffix)))
     }
 
     #[allow(clippy::needless_pass_by_value)]

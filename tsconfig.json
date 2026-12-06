@@ -21,9 +21,8 @@
     "allowJs": true,
     "experimentalDecorators": true,
     "emitDecoratorMetadata": false,
-    "baseUrl": "src",
     "paths": {
-      "vs/*": ["vs/*"]
+      "vs/*": ["./src/vs/*"]
     },
     "types": ["vite/client", "@webgpu/types", "trusted-types"]
   },

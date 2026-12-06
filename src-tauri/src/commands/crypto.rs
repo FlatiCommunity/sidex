@@ -58,14 +58,13 @@ pub fn md5_file(path: String) -> Result<String, String> {
         context.consume(&buf[..n]);
     }
 
-    Ok(format!("{:x}", context.compute()))
+    Ok(format!("{:x}", context.finalize()))
 }
 
 #[tauri::command]
 pub fn random_bytes(length: usize) -> Vec<u8> {
-    use rand::RngCore;
     let mut bytes = vec![0u8; length.min(65536)];
-    rand::thread_rng().fill_bytes(&mut bytes);
+    rand::fill(&mut bytes[..]);
     bytes
 }
 
@@ -142,7 +141,7 @@ pub fn file_hashes(path: String) -> Result<FileHashInfo, String> {
     Ok(FileHashInfo {
         path,
         sha256: format!("{:x}", sha256_hasher.finalize()),
-        md5: format!("{:x}", md5_context.compute()),
+        md5: format!("{:x}", md5_context.finalize()),
         size: file_size,
     })
 }

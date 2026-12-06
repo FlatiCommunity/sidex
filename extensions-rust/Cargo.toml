@@ -1,23 +1,8 @@
 [workspace]
 resolver = "2"
 members = [
-  "grunt-extension",
-  "gulp-extension",
-  "jake-extension",
-  "merge-conflict-extension",
-  "debug-auto-launch-extension",
-  "debug-server-ready-extension",
-  "php-language-extension",
-  "references-view-extension",
-  "json-language-extension",
-  # "emmet-extension",  # disabled: stub causes stack overflow on activation
-  "npm-extension",
-  "markdown-extension",
   "css-language-extension",
-  "html-language-extension",
   "typescript-language-extension",
-  "git-extension",
-  "terminal-suggest-extension",
   "rust-language-extension",
   "go-language-extension",
   "cpp-language-extension",
@@ -26,7 +11,7 @@ members = [
 
 [workspace.dependencies]
 sidex-extension-sdk = { path = "../sidex-extension-sdk" }
-wit-bindgen = "0.41"
+wit-bindgen = "0.64"
 
 [profile.release]
 opt-level = "z"

@@ -1,15 +1,13 @@
 //! Secret storage implementation.
 //!
-//! A layered design: the OS keyring is the primary store, and a local
-//! `SQLite` table holds the canonical key list (since keyring APIs don't
-//! support listing entries by service). If the keyring is missing at
-//! runtime we transparently fall back to encrypted-on-disk storage in
-//! the same `SQLite` file.
+//! The OS keyring stores secrets, and a local `SQLite` table holds the
+//! canonical key list and non-secret settings. Legacy plaintext fallback
+//! entries are removed after the secret is available in the keyring.
 
 use std::path::PathBuf;
 
 use parking_lot::Mutex;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 
 const SERVICE_NAME: &str = "sidex";
 const SCHEMA: &str = r"
@@ -33,6 +31,8 @@ pub enum StorageError {
 
     #[error("value missing")]
     Missing,
+    #[error("stored secret has invalid UTF-8")]
+    InvalidSecret,
 }
 
 pub struct SecretStorage {
@@ -56,7 +56,7 @@ impl SecretStorage {
 
     /// Opens storage backed only by the `SQLite` file, never the OS keyring.
     ///
-    /// Intended for tests and for environments without a keyring daemon.
+    /// Intended for isolated tests only. Never use for production secrets.
     pub fn open_without_keyring(db_path: PathBuf) -> Result<Self, StorageError> {
         Self::open_with_keyring(db_path, false)
     }
@@ -66,6 +66,7 @@ impl SecretStorage {
             std::fs::create_dir_all(parent)?;
         }
         let conn = Connection::open(db_path)?;
+        conn.pragma_update(None, "secure_delete", "ON")?;
         conn.execute_batch(SCHEMA)?;
         Ok(Self {
             db: Mutex::new(conn),
@@ -74,37 +75,53 @@ impl SecretStorage {
     }
 
     pub fn get(&self, key: &str) -> Result<Option<String>, StorageError> {
-        // A keyring read triggers an OS access prompt. Skip it entirely when
-        // the index says nothing was ever stored under this key.
-        if !self.has(key)? {
-            return Ok(None);
-        }
-
-        if self.use_keyring {
-            if let Ok(value) = keyring_entry(key)?.get_password() {
-                return Ok(Some(value));
-            }
-        }
-
         let db = self.db.lock();
-        let mut stmt = db.prepare("SELECT fallback FROM secret_index WHERE key = ?1")?;
-        let row: Option<Vec<u8>> = stmt.query_row(params![key], |r| r.get(0)).ok().flatten();
-        Ok(row.and_then(|bytes| String::from_utf8(bytes).ok()))
+        let row: Option<Option<Vec<u8>>> = db
+            .query_row(
+                "SELECT fallback FROM secret_index WHERE key = ?1",
+                params![key],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(fallback) = row else {
+            return Ok(None);
+        };
+        if !self.use_keyring {
+            return fallback
+                .map(String::from_utf8)
+                .transpose()
+                .map_err(|_| StorageError::InvalidSecret);
+        }
+        let entry = keyring_entry(key)?;
+        let value = match entry.get_password() {
+            Ok(value) => value,
+            Err(keyring::Error::NoEntry) => {
+                let Some(bytes) = fallback.as_ref() else {
+                    return Ok(None);
+                };
+                let value = std::str::from_utf8(bytes).map_err(|_| StorageError::InvalidSecret)?;
+                entry.set_password(value)?;
+                value.to_owned()
+            }
+            Err(err) => return Err(err.into()),
+        };
+        if fallback.is_some() {
+            db.execute(
+                "UPDATE secret_index SET fallback = NULL WHERE key = ?1",
+                params![key],
+            )?;
+        }
+        Ok(Some(value))
     }
 
     pub fn set(&self, key: &str, value: &str) -> Result<(), StorageError> {
-        let keyring_ok = self.use_keyring
-            && keyring_entry(key)
-                .and_then(|entry| entry.set_password(value))
-                .is_ok();
-
-        let fallback = if keyring_ok {
+        let db = self.db.lock();
+        let fallback = if self.use_keyring {
+            keyring_entry(key)?.set_password(value)?;
             None
         } else {
             Some(value.as_bytes().to_vec())
         };
-
-        let db = self.db.lock();
         db.execute(
             "INSERT OR REPLACE INTO secret_index(key, fallback, updated_at) VALUES (?1, ?2, ?3)",
             params![key, fallback, now_millis()],
@@ -113,11 +130,13 @@ impl SecretStorage {
     }
 
     pub fn delete(&self, key: &str) -> Result<(), StorageError> {
-        if self.use_keyring {
-            let _ = keyring_entry(key).and_then(|entry| entry.delete_credential());
-        }
-
         let db = self.db.lock();
+        if self.use_keyring {
+            match keyring_entry(key)?.delete_credential() {
+                Ok(()) | Err(keyring::Error::NoEntry) => {}
+                Err(err) => return Err(err.into()),
+            }
+        }
         db.execute("DELETE FROM secret_index WHERE key = ?1", params![key])?;
         Ok(())
     }
@@ -240,9 +259,9 @@ mod tests {
     fn sqlite_fallback_round_trips() {
         let tmp = tempfile::tempdir().unwrap();
         let db_path = tmp.path().join("secrets.db");
-        let storage = SecretStorage::open(db_path).unwrap();
+        let storage = SecretStorage::open_without_keyring(db_path).unwrap();
 
-        // Even if the keyring is unreachable on CI, the fallback row is written.
+        // The isolated test backend does not depend on an OS keyring.
         storage.set("unit-test-key", "unit-test-value").unwrap();
         let keys = storage.keys().unwrap();
         assert!(keys.iter().any(|k| k == "unit-test-key"));

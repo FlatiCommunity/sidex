@@ -22,7 +22,7 @@ impl SftpClient {
         stream: S,
     ) -> Result<Self> {
         let session = RawSftpSession::new(stream);
-        session.set_timeout(30).await;
+        session.set_timeout(30);
         let version = session.init().await.map_err(map_error)?;
         Ok(Self {
             session,
@@ -64,7 +64,7 @@ impl SftpClient {
         let operation = async {
             let mut files = Vec::new();
             loop {
-                match self.session.readdir(handle.as_str()).await {
+                match self.session.readdir(&handle).await {
                     Ok(entries) => {
                         for entry in entries.files {
                             // Refuse malformed entries before joining a path for
@@ -228,11 +228,7 @@ pub(super) async fn read(sftp: &SftpClient, path: &str) -> Result<Vec<u8>> {
     let operation = async {
         let mut bytes = Vec::new();
         loop {
-            match sftp
-                .session
-                .read(handle.as_str(), bytes.len() as u64, 32_768)
-                .await
-            {
+            match sftp.session.read(&handle, bytes.len() as u64, 32_768).await {
                 Ok(data) => {
                     if data.data.is_empty() {
                         break;
@@ -306,7 +302,7 @@ pub(super) async fn write(
     let operation: Result<()> = async {
         for (index, chunk) in bytes.chunks(32_768).enumerate() {
             sftp.session
-                .write(handle.as_str(), (index * 32_768) as u64, chunk.to_vec())
+                .write(&handle, (index * 32_768) as u64, chunk.to_vec())
                 .await
                 .map_err(map_error)?;
         }
@@ -317,15 +313,12 @@ pub(super) async fn write(
             let mut permissions = FileAttributes::empty();
             permissions.permissions = Some(mode & 0o7777);
             sftp.session
-                .fsetstat(handle.as_str(), permissions)
+                .fsetstat(&handle, permissions)
                 .await
                 .map_err(map_error)?;
         }
         if sftp.fsync {
-            sftp.session
-                .fsync(handle.as_str())
-                .await
-                .map_err(map_error)?;
+            sftp.session.fsync(&handle).await.map_err(map_error)?;
         }
         Ok(())
     }

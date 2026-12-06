@@ -125,7 +125,6 @@ pub struct SideXServer {
     #[allow(dead_code)]
     watchers: Arc<Mutex<HashMap<String, WatchEntry>>>,
     connections: Arc<Mutex<Vec<ServerConnection>>>,
-    next_conn_id: Arc<Mutex<u64>>,
     extensions: Arc<Mutex<ExtensionState>>,
     workspace: Arc<Mutex<Option<String>>>,
 }
@@ -145,7 +144,6 @@ impl SideXServer {
             version: env!("CARGO_PKG_VERSION").to_string(),
             watchers: Arc::new(Mutex::new(HashMap::new())),
             connections: Arc::new(Mutex::new(Vec::new())),
-            next_conn_id: Arc::new(Mutex::new(1)),
             extensions: Arc::new(Mutex::new(ExtensionState::default())),
             workspace: Arc::new(Mutex::new(None)),
         }
@@ -158,31 +156,10 @@ impl SideXServer {
         s
     }
 
-    /// Start the server listening on a TCP port.
-    pub async fn start_tcp(self: Arc<Self>, port: u16) -> Result<()> {
-        let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;
-        log::info!("SideX Server listening on port {port}");
-        loop {
-            let (stream, addr) = listener.accept().await?;
-            log::info!("new connection from {addr}");
-            let server = Arc::clone(&self);
-            let conn_id = {
-                let mut next = server.next_conn_id.lock().await;
-                let id = *next;
-                *next += 1;
-                id
-            };
-            server.connections.lock().await.push(ServerConnection {
-                id: conn_id,
-                transport: ServerTransport::Tcp { port },
-            });
-            let (reader, writer) = tokio::io::split(stream);
-            tokio::spawn(async move {
-                if let Err(e) = server.run(reader, writer).await {
-                    log::error!("connection {conn_id} error: {e}");
-                }
-            });
-        }
+    /// Raw TCP is disabled because the RPC protocol has no authentication.
+    /// Use `run` over an authenticated transport, such as SSH.
+    pub async fn start_tcp(self: Arc<Self>, _port: u16) -> Result<()> {
+        anyhow::bail!("Unauthenticated TCP transport is disabled")
     }
 
     /// List all terminals currently managed by this server.

@@ -15,14 +15,14 @@ thiserror = "2"
 log = "0.4"
 walkdir = { workspace = true }
 reqwest = { workspace = true, features = ["json", "gzip", "brotli"] }
-zip = "2"
-quick-xml = "0.38"
+zip = "9.9.0"
+quick-xml = "0.42.0"
 tempfile = "3"
-toml = "0.8"
-dirs = "6"
+toml = "1.2"
+dirs = "7"
 uuid = { version = "1", features = ["v4"] }
 chrono = "0.4"
-which = "7"
+which = "8"
 
 [lints]
 workspace = true

@@ -19,6 +19,7 @@ pub fn gzip_compress(data: Vec<u8>) -> Result<Vec<u8>, String> {
 }
 
 const MAX_DECOMPRESSED_SIZE: u64 = 100 * 1024 * 1024; // 100 MB
+const MAX_ZIP_ENTRIES: usize = 100_000;
 
 /// Decompress gzip data
 #[allow(clippy::needless_pass_by_value)]
@@ -77,6 +78,9 @@ pub fn zip_list(path: String) -> Result<Vec<ZipEntry>, String> {
 
     let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("Failed to read zip: {e}"))?;
 
+    if archive.len() > MAX_ZIP_ENTRIES {
+        return Err("Zip archive exceeds the entry limit".to_string());
+    }
     let mut entries = Vec::new();
     for i in 0..archive.len() {
         let file = archive
@@ -122,6 +126,9 @@ pub fn zip_extract_file(zip_path: String, entry_name: String) -> Result<Vec<u8>,
     limited
         .read_to_end(&mut result)
         .map_err(|e| format!("Failed to read entry: {e}"))?;
+    if result.len() as u64 > MAX_DECOMPRESSED_SIZE {
+        return Err("Zip entry exceeds the decompression limit".to_string());
+    }
 
     Ok(result)
 }
@@ -130,6 +137,28 @@ pub fn zip_extract_file(zip_path: String, entry_name: String) -> Result<Vec<u8>,
 #[allow(clippy::needless_pass_by_value)]
 #[tauri::command]
 pub fn zip_create(source_dir: String, zip_path: String) -> Result<(), String> {
+    let source_path = std::path::Path::new(&source_dir);
+    let source_root = source_path
+        .canonicalize()
+        .map_err(|e| format!("Invalid source directory: {e}"))?;
+    let destination = std::path::Path::new(&zip_path);
+    let destination_path = if destination.exists() {
+        destination
+            .canonicalize()
+            .map_err(|e| format!("Invalid output path: {e}"))?
+    } else {
+        let parent = destination
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .unwrap_or_else(|| std::path::Path::new("."));
+        parent
+            .canonicalize()
+            .map_err(|e| format!("Invalid output directory: {e}"))?
+            .join(destination.file_name().ok_or("Missing output filename")?)
+    };
+    if destination_path.starts_with(&source_root) {
+        return Err("Zip output must be outside the source directory".to_string());
+    }
     let file = File::create(&zip_path).map_err(|e| format!("Failed to create zip: {e}"))?;
 
     let mut zip = zip::ZipWriter::new(file);
@@ -137,7 +166,6 @@ pub fn zip_create(source_dir: String, zip_path: String) -> Result<(), String> {
         .compression_method(zip::CompressionMethod::Deflated);
 
     let walkdir = walkdir::WalkDir::new(&source_dir);
-    let source_path = std::path::Path::new(&source_dir);
 
     for entry in walkdir.into_iter().filter_map(std::result::Result::ok) {
         let path = entry.path();
@@ -146,13 +174,13 @@ pub fn zip_create(source_dir: String, zip_path: String) -> Result<(), String> {
             .map_err(|e| format!("Path error: {e}"))?
             .to_string_lossy();
 
-        if path.is_file() {
+        if entry.file_type().is_file() {
             zip.start_file(name, options)
                 .map_err(|e| format!("Failed to start file: {e}"))?;
 
             let mut f = File::open(path).map_err(|e| format!("Failed to open file: {e}"))?;
             std::io::copy(&mut f, &mut zip).map_err(|e| format!("Failed to write to zip: {e}"))?;
-        } else if !name.is_empty() {
+        } else if entry.file_type().is_dir() && !name.is_empty() {
             zip.add_directory(name, options)
                 .map_err(|e| format!("Failed to add directory: {e}"))?;
         }

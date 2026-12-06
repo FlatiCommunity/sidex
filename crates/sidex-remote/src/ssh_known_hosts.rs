@@ -5,9 +5,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
-use hmac::{Hmac, Mac};
-use russh_keys::key;
-use russh_keys::PublicKeyBase64;
+use hmac::{Hmac, KeyInit, Mac};
+use russh::keys::{self, HashAlg, PublicKey, PublicKeyBase64};
 use serde::Serialize;
 use sha1::Sha1;
 
@@ -54,11 +53,11 @@ pub(super) fn known_hosts_path() -> Result<PathBuf> {
         .join(".ssh/known_hosts"))
 }
 
-pub fn check_known_host(host: &str, port: u16, key: &key::PublicKey) -> Result<KnownHostStatus> {
+pub fn check_known_host(host: &str, port: u16, key: &PublicKey) -> Result<KnownHostStatus> {
     check_known_host_path(host, port, key, &known_hosts_path()?)
 }
 
-pub(super) fn remember_approved_host(host: &str, port: u16, key: &key::PublicKey) -> Result<()> {
+pub(super) fn remember_approved_host(host: &str, port: u16, key: &PublicKey) -> Result<()> {
     let path = known_hosts_path()?;
     // Recheck after the approval round trip: another connection may have updated
     // the file in the meantime. Never append an approval over a changed key.
@@ -82,10 +81,11 @@ pub(super) fn remember_approved_host(host: &str, port: u16, key: &key::PublicKey
         format!("[{host}]:{port}")
     };
     // RSA signature negotiation is not the public-key encoding name.
-    let algorithm = if matches!(key, key::PublicKey::RSA { .. }) {
+    let algorithm = key.algorithm();
+    let algorithm = if algorithm.is_rsa() {
         "ssh-rsa"
     } else {
-        key.name()
+        algorithm.as_str()
     };
     file.write_all(format!("\n{target} {algorithm} {}\n", key.public_key_base64()).as_bytes())?;
     file.flush()?;
@@ -93,8 +93,8 @@ pub(super) fn remember_approved_host(host: &str, port: u16, key: &key::PublicKey
     Ok(())
 }
 
-pub(super) fn inspect_host(host: &str, port: u16, key: &key::PublicKey) -> Result<HostKeyInfo> {
-    let fingerprint = format!("SHA256:{}", key.fingerprint());
+pub(super) fn inspect_host(host: &str, port: u16, key: &PublicKey) -> Result<HostKeyInfo> {
+    let fingerprint = key.fingerprint(HashAlg::Sha256).to_string();
     Ok(match check_known_host(host, port, key)? {
         KnownHostStatus::Trusted => HostKeyInfo {
             status: "trusted".into(),
@@ -119,7 +119,7 @@ pub(super) fn inspect_host(host: &str, port: u16, key: &key::PublicKey) -> Resul
 fn check_known_host_path(
     host: &str,
     port: u16,
-    key: &key::PublicKey,
+    key: &PublicKey,
     path: &Path,
 ) -> Result<KnownHostStatus> {
     validate_endpoint(host, port)?;
@@ -153,11 +153,11 @@ fn check_known_host_path(
         }
         let _algorithm = fields.next().context("Missing SSH host-key algorithm")?;
         let encoded = fields.next().context("Missing SSH host key")?;
-        let public_key = russh_keys::parse_public_key_base64(encoded)
+        let public_key = keys::parse_public_key_base64(encoded)
             .with_context(|| format!("Invalid SSH host key on line {}", line_number + 1))?;
         match marker {
             Some("@revoked") if public_key == *key => {
-                bail!("SSH_HOST_KEY_REVOKED: {}", key.fingerprint())
+                bail!("SSH_HOST_KEY_REVOKED: {}", key.fingerprint(HashAlg::Sha256))
             }
             Some("@cert-authority" | "@revoked") => {}
             Some(marker) => bail!("Unsupported known_hosts marker {marker}"),
@@ -168,10 +168,10 @@ fn check_known_host_path(
     if recorded.contains(key) {
         return Ok(KnownHostStatus::Trusted);
     }
-    let fingerprint = format!("SHA256:{}", key.fingerprint());
+    let fingerprint = key.fingerprint(HashAlg::Sha256).to_string();
     if let Some(previous) = recorded.first() {
         return Ok(KnownHostStatus::Changed {
-            old_fingerprint: format!("SHA256:{}", previous.fingerprint()),
+            old_fingerprint: previous.fingerprint(HashAlg::Sha256).to_string(),
             new_fingerprint: fingerprint,
         });
     }
@@ -188,7 +188,7 @@ fn matches_hosts(host: &str, patterns: &str) -> bool {
                 else {
                     return false;
                 };
-                Hmac::<Sha1>::new_from_slice(&salt)
+                <Hmac<Sha1> as KeyInit>::new_from_slice(&salt)
                     .is_ok_and(|mac| mac.chain_update(host).verify_slice(&expected).is_ok())
             })
         } else {
@@ -226,11 +226,15 @@ fn wildcard_match(pattern: &[u8], value: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use russh_keys::PublicKeyBase64;
-
-    fn keys() -> (key::PublicKey, key::PublicKey) {
-        let first = key::KeyPair::generate_ed25519().clone_public_key().unwrap();
-        let second = key::KeyPair::generate_ed25519().clone_public_key().unwrap();
+    fn keys() -> (PublicKey, PublicKey) {
+        let first = keys::PrivateKey::random(&mut rand::rng(), keys::Algorithm::Ed25519)
+            .unwrap()
+            .public_key()
+            .clone();
+        let second = keys::PrivateKey::random(&mut rand::rng(), keys::Algorithm::Ed25519)
+            .unwrap()
+            .public_key()
+            .clone();
         (first, second)
     }
 
@@ -242,7 +246,7 @@ mod tests {
             file.path(),
             format!(
                 "example.test\t{}\t{}\n",
-                first.name(),
+                first.algorithm(),
                 first.public_key_base64()
             ),
         )
@@ -267,7 +271,7 @@ mod tests {
         let (first, _) = keys();
         let target = "[example.test]:2222";
         let salt = b"test random salt";
-        let digest = Hmac::<Sha1>::new_from_slice(salt)
+        let digest = <Hmac<Sha1> as KeyInit>::new_from_slice(salt)
             .unwrap()
             .chain_update(target)
             .finalize()
@@ -276,7 +280,7 @@ mod tests {
             "|1|{}|{} {} {}\n",
             STANDARD.encode(salt),
             STANDARD.encode(digest),
-            first.name(),
+            first.algorithm(),
             first.public_key_base64()
         );
         std::fs::write(file.path(), &entry).unwrap();

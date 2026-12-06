@@ -6,7 +6,7 @@ authors = ["Siden Technologies Inc"]
 license = "MIT"
 repository = "https://github.com/sidenai/sidex"
 edition = "2021"
-rust-version = "1.91.0"
+rust-version = "1.97.0"
 
 [[bin]]
 name = "SideX"
@@ -27,21 +27,21 @@ tauri = { version = "2.10.3", features = [
 ] }
 tauri-plugin-log = "2"
 tauri-plugin-shell = "2"
-jsonwebtoken = { version = "10.4", features = ["aws_lc_rs"] }
+jsonwebtoken = { version = "12", features = ["aws_lc_rs"] }
 
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 log = "0.4"
-notify = { version = "7", features = ["macos_fsevent"] }
-portable-pty = "0.8"
+notify = { workspace = true }
+portable-pty = { workspace = true }
 walkdir = "2"
 ignore = { workspace = true }
-rusqlite = { version = "0.31", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 tokio = { version = "1", features = ["full"] }
 hostname = "0.4"
-dirs = "5"
-reqwest = { version = "0.12", features = [
-  "rustls-tls",
+dirs = "7"
+reqwest = { workspace = true, features = [
+  "rustls",
   "blocking",
   "gzip",
   "deflate",
@@ -50,16 +50,16 @@ reqwest = { version = "0.12", features = [
 
 # Compression & encoding
 flate2 = "1"
-zip = "2"
-base64 = "0.22"
+zip = "9.9.0"
+base64 = "0.23"
 
 # Crypto
-sha2 = "0.10"
-hmac = "0.12"
+sha2 = "0.11"
+hmac = "0.13"
 dotenvy = "0.15"
-md5 = "0.7"
+md5 = "0.8"
 uuid = { version = "1", features = ["v4"] }
-rand = "0.8"
+rand = "0.10"
 chrono = "0.4"
 
 # Path utilities
@@ -75,11 +75,11 @@ regex = "1"
 memchr = "2"
 
 # Process & terminal management
-which = "6"
+which = "8"
 crossbeam = "0.8"
 
 # WebSocket for orchestration
-tokio-tungstenite = { version = "0.24", features = ["native-tls"] }
+tokio-tungstenite = { workspace = true, features = ["native-tls"] }
 futures-util = "0.3"
 
 # Extension API helpers
@@ -88,14 +88,14 @@ open = "5"
 url = "2"
 
 # WASM extension runtime
-wasmtime = { version = "43", default-features = false, features = [
+wasmtime = { version = "51.0.1", default-features = false, features = [
   "runtime",
   "component-model",
   "cranelift",
   "async",
 ] }
-wasmtime-wasi = "43"
-toml = "0.8"
+wasmtime-wasi = "51.0.1"
+toml = "1.2"
 anyhow = "1"
 sidex-db = { path = "../crates/sidex-db" }
 sidex-dap = { path = "../crates/sidex-dap" }
@@ -122,12 +122,12 @@ sidex-auth = { path = "../crates/sidex-auth" }
 sidex-textmate = { path = "../crates/sidex-textmate" }
 sidex-context = { path = "../crates/sidex-context" }
 
-tree-sitter = "0.24"
-tree-sitter-rust = "0.23"
+tree-sitter = { workspace = true }
+tree-sitter-rust = "0.24"
 urlencoding = "2.1.3"
 
 [target.'cfg(windows)'.dependencies]
-tauri-plugin-single-instance = "=2.4.5"
+tauri-plugin-single-instance = "=2.5.5"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

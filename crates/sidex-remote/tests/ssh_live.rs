@@ -2,7 +2,7 @@
 //! SIDEX_TEST_SSH_HOST/PORT/USER/KEY/ROOT select the disposable fixture.
 //! This test creates its own known_hosts file and never changes HOME.
 
-use russh_keys::PublicKeyBase64;
+use russh::keys::{self, PublicKeyBase64};
 use serde_json::json;
 use sidex_remote::ssh::{probe_host_key, SshAuth, SshTransport};
 use sidex_remote::RemoteTransport;
@@ -185,12 +185,14 @@ async fn ssh_live_transport() -> anyhow::Result<()> {
     ssh.file_request(json!({"op":"delete","path":root,"recursive":true}))
         .await?;
     ssh.disconnect().await?;
-    let fake = russh_keys::key::KeyPair::generate_ed25519().clone_public_key()?;
+    let fake = keys::PrivateKey::random(&mut rand::rng(), keys::Algorithm::Ed25519)?
+        .public_key()
+        .clone();
     std::fs::write(
         &known_hosts,
         format!(
             "[{host}]:{port} {} {}\n",
-            fake.name(),
+            fake.algorithm(),
             fake.public_key_base64()
         ),
     )?;

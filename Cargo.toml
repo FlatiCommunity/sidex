@@ -25,12 +25,12 @@ members = [
   "src-tauri",
   "sidex-extension-sdk",
 ]
-exclude = ["extensions-rust"]
+exclude = ["extensions-rust", "examples/hello-extension", "src-wasm/hash", "src-wasm/scroll", "src-wasm/tfidf"]
 
 [workspace.package]
 version = "0.2.0"
 edition = "2021"
-rust-version = "1.91.0"
+rust-version = "1.97.0"
 license = "MIT"
 repository = "https://github.com/sidenai/sidex"
 
@@ -55,34 +55,34 @@ regex = "1"
 memchr = "2"
 
 # Syntax & Language
-tree-sitter = "0.24"
+tree-sitter = "0.27.2"
 
 # File system
-notify = { version = "7", features = ["macos_fsevent"] }
+notify = { version = "9", features = ["macos_fsevent"] }
 walkdir = "2"
 globset = "0.4"
 ignore = "0.4"
 
 # Terminal
-portable-pty = "0.8"
-vte = "0.13"
+portable-pty = "0.9"
+vte = "0.15"
 
 # Database
-rusqlite = { version = "0.31", features = ["bundled", "backup"] }
+rusqlite = { version = "0.43", features = ["bundled", "backup"] }
 
 # Remote
-russh = "0.46"
-bollard = "0.18"
-tokio-tungstenite = "0.26"
+russh = "0.66.1"
+bollard = "0.22"
+tokio-tungstenite = "0.30"
 
 # HTTP
-reqwest = { version = "0.12", features = ["rustls-tls"] }
+reqwest = { version = "0.13", features = ["rustls"] }
 
 # Concurrency
 crossbeam = "0.8"
 dashmap = "6"
 rayon = "1"
-parking_lot = "0.12"
+parking_lot = "0.13"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

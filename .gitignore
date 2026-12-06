@@ -22,7 +22,9 @@ build/
 
 # ── Cargo.lock for library crates ───────────────────────────────────────────
 # Library lock files should not be committed (Cargo best practice).
-# The application lock (src-tauri/Cargo.lock) IS committed.
+# Workspace dependencies are locked exclusively by the root Cargo.lock.
+/src-tauri/Cargo.lock
+/crates/sidex-text/Cargo.lock
 sidex-extension-sdk/Cargo.lock
 extensions-rust/Cargo.lock
 examples/**/Cargo.lock
