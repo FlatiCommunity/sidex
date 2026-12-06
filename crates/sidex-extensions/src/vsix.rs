@@ -408,12 +408,12 @@ fn validate_target_platform(manifest: Option<&str>, expected: &str) -> Result<()
     loop {
         match reader.read_event().context("invalid VSIX XML manifest")? {
             quick_xml::events::Event::Start(element) | quick_xml::events::Event::Empty(element)
-                if element.local_name().as_ref() == b"Identity" =>
+                if element.local_name().as_ref() == "Identity" =>
             {
                 for attribute in element.attributes() {
                     let attribute = attribute.context("invalid VSIX Identity attribute")?;
-                    if attribute.key.local_name().as_ref() == b"TargetPlatform" {
-                        let value = attribute.decode_and_unescape_value(reader.decoder())?;
+                    if attribute.key.local_name().as_ref() == "TargetPlatform" {
+                        let value = attribute.normalized_value(quick_xml::XmlVersion::Implicit1_0)?;
                         anyhow::ensure!(
                             value.is_empty() || value == "universal" || value == expected,
                             "extension targets {value}, but SideX requires {expected}"

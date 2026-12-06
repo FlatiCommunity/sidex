@@ -5,12 +5,16 @@ use std::io::Read;
 
 const HASH_BUF_SIZE: usize = 64 * 1024;
 
+fn hex_digest(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 #[allow(clippy::needless_pass_by_value)]
 #[tauri::command]
 pub fn sha256_hash(data: Vec<u8>) -> String {
     let mut hasher = Sha256::new();
     hasher.update(&data);
-    format!("{:x}", hasher.finalize())
+    hex_digest(&hasher.finalize())
 }
 
 #[allow(clippy::needless_pass_by_value, clippy::large_stack_arrays)]
@@ -31,7 +35,7 @@ pub fn sha256_file(path: String) -> Result<String, String> {
         hasher.update(&buf[..n]);
     }
 
-    Ok(format!("{:x}", hasher.finalize()))
+    Ok(hex_digest(&hasher.finalize()))
 }
 
 #[allow(clippy::needless_pass_by_value)]
@@ -140,7 +144,7 @@ pub fn file_hashes(path: String) -> Result<FileHashInfo, String> {
 
     Ok(FileHashInfo {
         path,
-        sha256: format!("{:x}", sha256_hasher.finalize()),
+        sha256: hex_digest(&sha256_hasher.finalize()),
         md5: format!("{:x}", md5_context.finalize()),
         size: file_size,
     })

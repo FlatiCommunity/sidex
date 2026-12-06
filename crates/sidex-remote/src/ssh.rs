@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use anyhow::{bail, Context, Result};
 use files::SftpClient;
 use russh::client;
-use russh::keys::{self, key::PrivateKeyWithHashAlg, PublicKey};
+use russh::keys::{self, key::PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -453,7 +453,11 @@ impl ClientHandler {
 impl client::Handler for ClientHandler {
     type Error = anyhow::Error;
 
-    async fn check_server_key(&mut self, server_key: &PublicKey) -> Result<bool> {
+    async fn check_server_key(&mut self, server_key: &PublicKeyOrCertificate) -> Result<bool> {
+        // Существующая политика known_hosts проверяет только обычные ключи.
+        let PublicKeyOrCertificate::PublicKey { key: server_key, .. } = server_key else {
+            bail!("SSH host certificates are not supported by the known-hosts policy");
+        };
         let info = known_hosts::inspect_host(&self.host, self.port, server_key)?;
         if let Some(probe) = &self.probe {
             *probe

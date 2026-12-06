@@ -104,11 +104,16 @@ impl SqliteChunkStore {
     ) -> Result<Vec<Chunk>> {
         let rows = stmt
             .query_map(params, |row| {
+                let line = |column| {
+                    let value: i64 = row.get(column)?;
+                    usize::try_from(value)
+                        .map_err(|_| rusqlite::Error::IntegralValueOutOfRange(column, value))
+                };
                 Ok(Chunk {
                     id: row.get(0)?,
                     file_path: row.get(1)?,
-                    start_line: row.get(2)?,
-                    end_line: row.get(3)?,
+                    start_line: line(2)?,
+                    end_line: line(3)?,
                     kind: parse_chunk_kind(&row.get::<_, String>(4)?),
                     name: row.get(5)?,
                     language: row.get(6)?,

@@ -88,7 +88,10 @@ pub fn zip_list(path: String) -> Result<Vec<ZipEntry>, String> {
             .map_err(|e| format!("Failed to read zip entry: {e}"))?;
 
         entries.push(ZipEntry {
-            name: file.name().to_string(),
+            name: file
+                .name()
+                .map_err(|e| format!("Failed to decode zip entry name: {e}"))?
+                .into_owned(),
             size: file.size(),
             is_dir: file.is_dir(),
             modified: None, // Simplified - zip datetime handling is complex

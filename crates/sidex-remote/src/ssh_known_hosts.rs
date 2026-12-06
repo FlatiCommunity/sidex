@@ -82,7 +82,7 @@ pub(super) fn remember_approved_host(host: &str, port: u16, key: &PublicKey) -> 
     };
     // RSA signature negotiation is not the public-key encoding name.
     let algorithm = key.algorithm();
-    let algorithm = if algorithm.is_rsa() {
+    let algorithm = if algorithm.clone().is_rsa() {
         "ssh-rsa"
     } else {
         algorithm.as_str()
