@@ -29,7 +29,7 @@ import { IExplorerService } from './files.js';
 import { IFilesConfiguration, UndoConfirmLevel, VIEW_ID } from '../common/files.js';
 import { IEditorService } from '../../../services/editor/common/editorService.js';
 import { Limiter, Promises, RunOnceWorker } from '../../../../base/common/async.js';
-import { newWriteableBufferStream, VSBuffer } from '../../../../base/common/buffer.js';
+import { asUnsharedBuffer, newWriteableBufferStream, VSBuffer } from '../../../../base/common/buffer.js';
 import { basename, dirname, joinPath } from '../../../../base/common/resources.js';
 import { ResourceFileEdit } from '../../../../editor/browser/services/bulkEditService.js';
 import { ExplorerItem } from '../common/explorerModel.js';
@@ -813,7 +813,7 @@ export class FileDownload {
 				sourceStream,
 				{
 					onData: data => {
-						target.write(data.buffer as Uint8Array);
+						target.write(asUnsharedBuffer(data.buffer));
 						this.reportProgress(contents.name, contents.size, data.byteLength, operation);
 					},
 					onError: error => {
@@ -838,7 +838,7 @@ export class FileDownload {
 	): Promise<void> {
 		const contents = await this.fileService.readFile(resource, undefined, token);
 		if (!token.isCancellationRequested) {
-			target.write(contents.value.buffer as Uint8Array);
+			target.write(asUnsharedBuffer(contents.value.buffer));
 			this.reportProgress(contents.name, contents.size, contents.value.byteLength, operation);
 		}
 

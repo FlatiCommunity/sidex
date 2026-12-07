@@ -8,6 +8,7 @@ import { BrowserFeatures } from './canIUse.js';
 import { hasModifierKeys, IKeyboardEvent, StandardKeyboardEvent } from './keyboardEvent.js';
 import { IMouseEvent, StandardMouseEvent } from './mouseEvent.js';
 import { AbstractIdleValue, IntervalTimer, TimeoutTimer, _runWhenIdle, IdleDeadline } from '../common/async.js';
+import { asUnsharedBuffer } from '../common/buffer.js';
 import { BugIndicatingError, onUnexpectedError } from '../common/errors.js';
 import * as event from '../common/event.js';
 import { KeyCode } from '../common/keyCodes.js';
@@ -1836,7 +1837,7 @@ export function triggerDownload(dataOrUri: Uint8Array | URI, name: string): void
 	if (URI.isUri(dataOrUri)) {
 		url = dataOrUri.toString(true);
 	} else {
-		const blob = new Blob([dataOrUri as Uint8Array]);
+		const blob = new Blob([asUnsharedBuffer(dataOrUri)]);
 		url = URL.createObjectURL(blob);
 
 		// Ensure to free the data from DOM eventually

@@ -21,6 +21,13 @@ const indexOfTable = new Lazy(() => new Uint8Array(256));
 let textEncoder: { encode: (input: string) => Uint8Array } | null;
 let textDecoder: { decode: (input: Uint8Array) => string } | null;
 
+/** Сохраняет границы представления и копирует данные только при общем буфере. */
+export function asUnsharedBuffer(data: Uint8Array): Uint8Array<ArrayBuffer> {
+	return data.buffer instanceof ArrayBuffer
+		? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+		: new Uint8Array(data);
+}
+
 export class VSBuffer {
 	/**
 	 * When running in a nodejs context, the backing store for the returned `VSBuffer` instance

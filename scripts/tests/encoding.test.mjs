@@ -5,7 +5,7 @@ import { build } from 'esbuild';
 const { outputFiles } = await build({
 	stdin: {
 		contents: `export * from './src/vs/workbench/services/textfile/common/encoding.ts';
-			export { VSBuffer, bufferToStream } from './src/vs/base/common/buffer.ts';
+			export { asUnsharedBuffer, VSBuffer, bufferToStream } from './src/vs/base/common/buffer.ts';
 			export { consumeStream } from './src/vs/base/common/stream.ts';`,
 		resolveDir: process.cwd(),
 		loader: 'ts'
@@ -17,7 +17,23 @@ const { outputFiles } = await build({
 	logLevel: 'silent',
 	define: { 'globalThis.__SIDEX_TAURI__': 'true' }
 });
-const { VSBuffer, bufferToStream, consumeStream, encodingExists, toEncodeReadable, toDecodeStream, detectEncodingFromBuffer } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString('base64')}`);
+const { asUnsharedBuffer, VSBuffer, bufferToStream, consumeStream, encodingExists, toEncodeReadable, toDecodeStream, detectEncodingFromBuffer } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString('base64')}`);
+
+test('DOM byte views preserve the exact range and copy shared buffers only', () => {
+	const bytes = new Uint8Array([0, 1, 2, 3]);
+	const view = asUnsharedBuffer(bytes.subarray(1, 3));
+	assert.equal(view.buffer, bytes.buffer);
+	assert.equal(view.byteOffset, 1);
+	assert.deepEqual([...view], [1, 2]);
+
+	const shared = new Uint8Array(new SharedArrayBuffer(4));
+	shared.set(bytes);
+	const copy = asUnsharedBuffer(shared.subarray(1, 3));
+	assert.ok(copy.buffer instanceof ArrayBuffer);
+	assert.deepEqual([...copy], [1, 2]);
+	shared[1] = 9;
+	assert.deepEqual([...copy], [1, 2]);
+});
 
 test('Tauri bundles its legacy encoding codec and preserves UTF-8 BOM', async () => {
 	assert.equal(await encodingExists('utf8bom'), true);

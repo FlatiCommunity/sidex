@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { decodeBase64, VSBuffer } from '../../../base/common/buffer.js';
+import { asUnsharedBuffer, decodeBase64, VSBuffer } from '../../../base/common/buffer.js';
 import { joinPath } from '../../../base/common/resources.js';
 import { URI } from '../../../base/common/uri.js';
 import { IFileService } from '../../files/common/files.js';
@@ -29,7 +29,7 @@ export class ImageResizeService implements IImageResizeService {
 		}
 
 		return new Promise((resolve, reject) => {
-			const blob = new Blob([data as Uint8Array], { type: mimeType });
+			const blob = new Blob([asUnsharedBuffer(data)], { type: mimeType });
 			const img = new Image();
 			const url = URL.createObjectURL(blob);
 			img.src = url;

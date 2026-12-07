@@ -371,7 +371,11 @@ async function processResourceRequest(event, requestUrlComponents) {
 			headers['Cross-Origin-Opener-Policy'] = 'same-origin';
 		}
 
-		const response = new Response(entry.data, {
+		const data = entry.data;
+		const body = data.buffer instanceof ArrayBuffer
+			? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+			: new Uint8Array(data);
+		const response = new Response(body, {
 			status: 200,
 			headers
 		});
