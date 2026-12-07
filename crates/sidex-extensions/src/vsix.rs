@@ -94,14 +94,16 @@ pub fn unpack_vsix(vsix_path: &Path) -> Result<VsixPackage> {
 
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i)?;
-        let name = entry
-            .enclosed_name()
-            .context("VSIX contains an unsafe entry path")?;
-        let name_str = name.to_string_lossy().to_string();
+        // ZIP использует '/', а enclosed_name() возвращает путь платформы.
+        let name_str = entry.name()?.into_owned();
         anyhow::ensure!(
             !name_str.contains('\\'),
             "VSIX entry uses an unsafe path separator"
         );
+        entry
+            .enclosed_name()
+            .context("VSIX contains an unsafe entry path")?;
+        validate_relative_path(name_str.strip_suffix('/').unwrap_or(&name_str))?;
         anyhow::ensure!(
             entry
                 .unix_mode()
@@ -392,9 +394,12 @@ fn validate_relative_path(path: &str) -> Result<()> {
     anyhow::ensure!(
         !path.is_empty()
             && !path.contains(['\\', ':', '\0'])
+            && path.split('/').all(|component| {
+                !component.is_empty() && component != "." && component != ".."
+            })
             && Path::new(path)
                 .components()
-                .all(|component| matches!(component, std::path::Component::Normal(_))),
+                .all(|component| { matches!(component, std::path::Component::Normal(_)) }),
         "unsafe VSIX file path: {path}"
     );
     Ok(())
@@ -413,7 +418,8 @@ fn validate_target_platform(manifest: Option<&str>, expected: &str) -> Result<()
                 for attribute in element.attributes() {
                     let attribute = attribute.context("invalid VSIX Identity attribute")?;
                     if attribute.key.local_name().as_ref() == "TargetPlatform" {
-                        let value = attribute.normalized_value(quick_xml::XmlVersion::Implicit1_0)?;
+                        let value =
+                            attribute.normalized_value(quick_xml::XmlVersion::Implicit1_0)?;
                         anyhow::ensure!(
                             value.is_empty() || value == "universal" || value == expected,
                             "extension targets {value}, but SideX requires {expected}"
@@ -575,6 +581,30 @@ mod tests {
             "linux-x64"
         )
         .is_err());
+    }
+
+    #[test]
+    fn archive_paths_are_slash_separated_and_canonical() {
+        let manifest = br#"{"name":"ext","publisher":"test","version":"1.0.0"}"#;
+        let valid = write_vsix(&[
+            ("extension/package.json", manifest),
+            ("extension/bin/tool", b"ok"),
+        ]);
+        let pkg = unpack_vsix(valid.path()).unwrap();
+        assert_eq!(pkg.contents.get("bin/tool").unwrap(), b"ok");
+
+        for unsafe_path in [
+            "extension\\bin\\tool",
+            "extension/../escape",
+            "extension/bin/../tool",
+            "extension/bin//tool",
+            "extension/bin/./tool",
+            "/extension/tool",
+        ] {
+            let fixture =
+                write_vsix(&[("extension/package.json", manifest), (unsafe_path, b"bad")]);
+            assert!(unpack_vsix(fixture.path()).is_err(), "{unsafe_path}");
+        }
     }
 
     #[test]

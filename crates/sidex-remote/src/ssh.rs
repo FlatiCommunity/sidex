@@ -455,7 +455,10 @@ impl client::Handler for ClientHandler {
 
     async fn check_server_key(&mut self, server_key: &PublicKeyOrCertificate) -> Result<bool> {
         // Существующая политика known_hosts проверяет только обычные ключи.
-        let PublicKeyOrCertificate::PublicKey { key: server_key, .. } = server_key else {
+        let PublicKeyOrCertificate::PublicKey {
+            key: server_key, ..
+        } = server_key
+        else {
             bail!("SSH host certificates are not supported by the known-hosts policy");
         };
         let info = known_hosts::inspect_host(&self.host, self.port, server_key)?;
