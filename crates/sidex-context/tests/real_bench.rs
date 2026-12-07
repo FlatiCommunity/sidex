@@ -46,7 +46,10 @@ fn bench_chunk_sidex_agent_crate() {
     );
 
     assert!(!chunks.is_empty(), "should find chunks in sidex-agent");
-    assert!(elapsed.as_millis() < 5000, "should complete in under 5s");
+    // В debug-профиле проверяем корректность, а лимит времени применяем к release.
+    if !cfg!(debug_assertions) {
+        assert!(elapsed.as_millis() < 5000, "should complete in under 5s");
+    }
 
     for chunk in &chunks {
         assert!(!chunk.content.is_empty());
@@ -92,7 +95,9 @@ fn bench_chunk_go_server() {
     );
 
     assert!(!chunks.is_empty(), "should find chunks in Go server");
-    assert!(elapsed.as_millis() < 10000, "should complete in under 10s");
+    if !cfg!(debug_assertions) {
+        assert!(elapsed.as_millis() < 10000, "should complete in under 10s");
+    }
 }
 
 #[test]
