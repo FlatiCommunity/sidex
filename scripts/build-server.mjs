@@ -5,7 +5,7 @@ const directory = fileURLToPath(new URL('../sidexai/sidex-server/', import.meta.
 const filename = process.platform === 'win32' ? 'sidex-server.exe' : 'sidex-server';
 const child = spawn('go', ['build', '-tags', 'fts5', '-o', filename, './cmd/server'], {
 	cwd: directory,
-	env: process.env,
+	env: { ...process.env, CGO_ENABLED: '1' },
 	stdio: 'inherit',
 	shell: false
 });
