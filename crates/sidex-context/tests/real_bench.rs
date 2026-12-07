@@ -11,10 +11,10 @@ fn bench_chunk_sidex_agent_crate() {
         .unwrap()
         .join("sidex-agent");
 
-    if !crate_dir.exists() {
-        eprintln!("sidex-agent crate not found, skipping");
-        return;
-    }
+    assert!(
+        crate_dir.is_dir(),
+        "sidex-agent benchmark fixture is missing"
+    );
 
     let start = Instant::now();
     let chunks = chunk_directory(&crate_dir, &crate_dir).unwrap();
@@ -46,6 +46,7 @@ fn bench_chunk_sidex_agent_crate() {
     );
 
     assert!(!chunks.is_empty(), "should find chunks in sidex-agent");
+    assert!(chunks.iter().any(|chunk| chunk.language == "rust"));
     // В debug-профиле проверяем корректность, а лимит времени применяем к release.
     if !cfg!(debug_assertions) {
         assert!(elapsed.as_millis() < 5000, "should complete in under 5s");
@@ -67,10 +68,10 @@ fn bench_chunk_go_server() {
         .unwrap()
         .join("sidexai/sidex-server");
 
-    if !server_dir.exists() {
-        eprintln!("go server not found, skipping");
-        return;
-    }
+    assert!(
+        server_dir.is_dir(),
+        "Go server benchmark fixture is missing"
+    );
 
     let start = Instant::now();
     let chunks = chunk_directory(&server_dir, &server_dir).unwrap();
@@ -95,6 +96,12 @@ fn bench_chunk_go_server() {
     );
 
     assert!(!chunks.is_empty(), "should find chunks in Go server");
+    assert!(chunks.iter().any(|chunk| chunk.language == "go"));
+    for chunk in &chunks {
+        assert!(!chunk.content.is_empty());
+        assert!(!chunk.content_hash.is_empty());
+        assert!(chunk.start_line <= chunk.end_line);
+    }
     if !cfg!(debug_assertions) {
         assert!(elapsed.as_millis() < 10000, "should complete in under 10s");
     }

@@ -24,8 +24,7 @@ The Python WSL helper tests require Linux paths and filesystem semantics. Run th
 cargo fmt --all -- --check
 cargo check -p sidex --lib --locked
 cargo clippy -p sidex --lib --locked -- -D warnings
-cargo test -p sidex-settings -p sidex-extensions -p sidex-remote -p sidex-theme -p sidex-git -p sidex-text --locked
-cargo test -p sidex --lib --locked
+cargo test --workspace --locked
 bash scripts/tests/ssh-integration.sh
 ```
 
@@ -38,10 +37,10 @@ The native library tests include CLI parsing, pending window-target isolation, a
 From `sidexai/sidex-server`, with Go 1.26 and a working C compiler for CGO:
 
 ```sh
-go test -tags fts5 ./...
+CGO_ENABLED=1 go test -count=1 -tags fts5 ./...
 ```
 
-The SQLite and tree-sitter dependencies require CGO. On Windows, use a compatible C toolchain available through `PATH`. The `internal/paths` and `internal/memdir` suites can also run independently without that compiler.
+The SQLite and tree-sitter dependencies require CGO. On Windows, use a compatible C toolchain available through `PATH` and set `$env:CGO_ENABLED = '1'` before running the Go command. The `internal/paths` and `internal/memdir` suites can also run independently without that compiler. CI runs the server suite with CGO and FTS5 enabled.
 
 ## Performance and correctness benchmarks
 
@@ -53,7 +52,7 @@ cargo test -p sidex-context --test real_bench --locked --release -- --nocapture 
 cargo run -p sidex-context --bin format_bench --locked --release
 ```
 
-The editor workload covers loading a 100,000-line Unicode document, applying 1,000 edits with an immutable snapshot, literal and regex search with 5,000 matches, and sparse diff of 10,000 lines. The context workload adds a generated 128-file Rust workspace, full indexing and BM25 retrieval alongside the real-crate chunking tests. An in-memory BM25 workload separately measures removal and replacement of a 16-chunk file in a 2,048-chunk index, checks that stale terms disappear, and compares retrieval results and scores with a full rebuild. New workloads validate results on every iteration and report the median, minimum and maximum of five samples after one warm-up; fixture preparation is excluded. The tests workflow runs both crates on its platform matrix. Treat the timings as machine-specific observations, not fixed CI latency thresholds. Compare repeated release runs on the same machine and toolchain. The format benchmark reports estimated token counts, not actual tokenizer output.
+The editor workload covers loading a 100,000-line Unicode document, applying 1,000 edits with an immutable snapshot, literal and regex search with 5,000 matches, buffer search with 5,000 position conversions, and sparse diff of 10,000 lines. The context workload adds a generated 128-file Rust workspace, full indexing and BM25 retrieval alongside the real-crate chunking tests. Missing real-crate fixtures fail the corresponding tests. An in-memory BM25 workload separately measures removal and replacement of a 16-chunk file in a 2,048-chunk index, checks that stale terms disappear, and compares retrieval results and scores with a full rebuild. New workloads validate results on every iteration and report the median, minimum and maximum of five samples after one warm-up; fixture preparation is excluded. The tests workflow runs the workspace on its platform matrix and the optimized benchmarks sequentially on Linux. The real Rust and Go chunking tests retain release-only limits of five and ten seconds, respectively; the remaining timings are machine-specific observations. Compare repeated release runs on the same machine and toolchain. The format benchmark reports estimated token counts, not actual tokenizer output.
 
 ## Desktop acceptance
 

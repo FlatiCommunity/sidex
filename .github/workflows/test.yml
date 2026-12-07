@@ -8,6 +8,7 @@ on:
       - "crates/**"
       - "src-tauri/**"
       - "sidex-extension-sdk/**"
+      - "sidexai/sidex-server/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "src/**"
@@ -24,6 +25,7 @@ on:
       - "crates/**"
       - "src-tauri/**"
       - "sidex-extension-sdk/**"
+      - "sidexai/sidex-server/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "src/**"
@@ -56,6 +58,7 @@ jobs:
       - run: npm run check
       - run: python3 -m unittest discover -s scripts/tests -p 'test_*.py'
       - run: npm run build
+      - run: node scripts/validate-localization.mjs --dist
       - run: npx playwright install --with-deps chromium
       - run: npm run test:browser
 
@@ -103,4 +106,24 @@ jobs:
           key: test-${{ matrix.os }}
 
       - name: Run tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml -p sidex -p sidex-text -p sidex-context --locked
+        run: cargo test --workspace --locked
+
+      - name: Run optimized performance regressions
+        if: runner.os == 'Linux'
+        run: cargo test -p sidex-text -p sidex-context --test editor_bench --test real_bench --locked --release -- --nocapture --test-threads=1
+
+  go-test:
+    name: Go server (CGO and FTS5)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sidexai/sidex-server
+    env:
+      CGO_ENABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: sidexai/sidex-server/go.mod
+          cache-dependency-path: sidexai/sidex-server/go.sum
+      - run: go test -count=1 -tags fts5 ./...
