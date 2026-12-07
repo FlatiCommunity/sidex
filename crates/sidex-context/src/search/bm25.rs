@@ -94,7 +94,7 @@ impl Bm25Index {
     /// Search the index with a query string, returning (chunk, score) pairs
     /// sorted by relevance (highest first).
     pub fn search(&self, query: &str, limit: usize) -> Vec<(&Chunk, f64)> {
-        if self.n == 0 {
+        if self.n == 0 || limit == 0 {
             return vec![];
         }
 
@@ -120,8 +120,13 @@ impl Bm25Index {
         }
 
         let mut results: Vec<(usize, f64)> = scores.into_iter().collect();
-        results.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-        results.truncate(limit);
+        let compare =
+            |a: &(usize, f64), b: &(usize, f64)| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0));
+        if results.len() > limit {
+            results.select_nth_unstable_by(limit, compare);
+            results.truncate(limit);
+        }
+        results.sort_unstable_by(compare);
 
         results
             .into_iter()
@@ -137,16 +142,49 @@ impl Bm25Index {
         &self.chunks
     }
 
-    /// Remove all chunks for a given file and rebuild affected postings.
-    /// This requires a rebuild since chunk indices shift, but it's rare
-    /// compared to adds (only happens on file deletion or before re-add).
+    /// Remove all chunks for a given file and remap surviving postings.
     pub fn remove_file(&mut self, file_path: &str) {
         let had_any = self.chunks.iter().any(|c| c.file_path == file_path);
         if !had_any {
             return;
         }
-        self.chunks.retain(|c| c.file_path != file_path);
-        *self = Self::build(std::mem::take(&mut self.chunks));
+        // Сохраняем порядок чанков и уже вычисленные частоты терминов.
+        let mut remap = Vec::with_capacity(self.n);
+        let mut next = 0;
+        self.chunks.retain(|chunk| {
+            let keep = chunk.file_path != file_path;
+            remap.push(if keep {
+                let index = next;
+                next += 1;
+                Some(index)
+            } else {
+                None
+            });
+            keep
+        });
+        let mut old_index = 0;
+        self.doc_lengths.retain(|_| {
+            let keep = remap[old_index].is_some();
+            old_index += 1;
+            keep
+        });
+        self.inverted.retain(|_, postings| {
+            postings.retain_mut(|(index, _)| {
+                if let Some(new_index) = remap[*index] {
+                    *index = new_index;
+                    true
+                } else {
+                    false
+                }
+            });
+            !postings.is_empty()
+        });
+        self.n = self.chunks.len();
+        self.avg_dl = if self.n == 0 {
+            0.0
+        } else {
+            self.doc_lengths.iter().sum::<usize>() as f64 / self.n as f64
+        };
     }
 
     /// Add new chunks incrementally without a full index rebuild.
@@ -253,7 +291,7 @@ fn tokenize_query(query: &str) -> Vec<String> {
         let w = word.to_lowercase();
         if w.len() >= 2 {
             tokens.push(w.clone());
-            split_camel_snake(&w, &mut tokens);
+            split_camel_snake(word, &mut tokens);
         }
     }
     tokens
@@ -263,7 +301,7 @@ fn split_camel_snake(word: &str, out: &mut Vec<String>) {
     if word.contains('_') {
         for part in word.split('_') {
             if part.len() >= 2 {
-                out.push(part.to_string());
+                out.push(part.to_lowercase());
             }
         }
         return;
@@ -445,5 +483,49 @@ mod tests {
 
         index.add_chunks(vec![make_chunk("baz", "fn baz() {}", "c.rs")]);
         assert_eq!(index.chunk_count(), 2);
+    }
+
+    #[test]
+    fn test_removal_and_top_k_match_rebuild() {
+        let chunks = vec![
+            make_chunk("first", "fn first() { shared(); }", "a.rs"),
+            make_chunk("second", "fn second() { shared(); }", "b.rs"),
+            make_chunk("third", "fn third() { shared(); shared(); }", "a.rs"),
+            make_chunk("fourth", "fn fourth() { shared(); }", "c.rs"),
+        ];
+        let mut index = Bm25Index::build(chunks.clone());
+        index.remove_file("a.rs");
+        index.remove_file("missing.rs");
+        let full = Bm25Index::build(vec![chunks[1].clone(), chunks[3].clone()]);
+        for limit in 0..=3 {
+            let actual: Vec<_> = index
+                .search("shared", limit)
+                .into_iter()
+                .map(|(chunk, score)| (&chunk.id, score))
+                .collect();
+            let expected: Vec<_> = full
+                .search("shared", limit)
+                .into_iter()
+                .map(|(chunk, score)| (&chunk.id, score))
+                .collect();
+            assert_eq!(actual, expected);
+        }
+        assert!(index.search("first third", 10).is_empty());
+        index.remove_file("b.rs");
+        index.remove_file("c.rs");
+        assert_eq!(index.chunk_count(), 0);
+        index.add_chunks(vec![chunks[0].clone()]);
+        assert_eq!(index.search("first", 1).len(), 1);
+    }
+
+    #[test]
+    fn test_identifier_query_tokenization_is_case_insensitive() {
+        assert_eq!(tokenize_query("getUser"), vec!["getuser", "get", "user"]);
+        assert_eq!(
+            tokenize_query("HTTP_SERVER"),
+            vec!["http_server", "http", "server"]
+        );
+        let index = Bm25Index::build(vec![make_chunk("HTTP_SERVER", "", "src/lib.rs")]);
+        assert_eq!(index.search("server", 1).len(), 1);
     }
 }
