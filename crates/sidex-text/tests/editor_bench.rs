@@ -3,7 +3,13 @@ use sidex_text::search::{find_all, SearchQuery};
 use sidex_text::{Buffer, EditOperation, Position, Range, SearchOptions, TextSearchEngine};
 use std::time::Instant;
 
-const SAMPLES: usize = 5;
+fn sample_count() -> usize {
+    std::env::var("SIDEX_BENCH_SAMPLES")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|count| (5..=101).contains(count))
+        .unwrap_or(5)
+}
 const LINE_COUNT: u32 = 100_000;
 const LINE: &str = "prefix \u{1f680} caf\u{e9} payload";
 
@@ -15,8 +21,9 @@ fn measure<S, T>(
     mut run: impl FnMut(S) -> T,
     mut verify: impl FnMut(&T),
 ) {
-    let mut samples = Vec::with_capacity(SAMPLES);
-    for iteration in 0..=SAMPLES {
+    let count = sample_count();
+    let mut samples = Vec::with_capacity(count);
+    for iteration in 0..=count {
         let input = setup();
         let start = Instant::now();
         let result = run(input);
@@ -28,30 +35,35 @@ fn measure<S, T>(
     }
     samples.sort_unstable();
     eprintln!(
-        "{label}: median={:?}, min={:?}, max={:?}, samples={SAMPLES}",
-        samples[SAMPLES / 2],
+        "{label}: median={:?}, p95={:?}, min={:?}, max={:?}, samples={count}",
+        samples[count / 2],
+        samples[(count * 95).div_ceil(100) - 1],
         samples[0],
-        samples[SAMPLES - 1]
+        samples[count - 1]
     );
 }
 
-fn large_document() -> String {
-    format!("{LINE}\n").repeat(LINE_COUNT as usize)
+fn large_document(lines: u32) -> String {
+    format!("{LINE}\n").repeat(lines as usize)
 }
 
 #[test]
 fn bench_large_unicode_buffer_load() {
-    let document = large_document();
+    benchmark_buffer_load(LINE_COUNT);
+}
+
+fn benchmark_buffer_load(lines: u32) {
+    let document = large_document(lines);
     let chars = document.chars().count();
     measure(
-        "buffer/load/100000-lines",
+        &format!("buffer/load/{lines}-lines"),
         || (),
         |()| Buffer::from_str(&document),
         |buffer| {
             assert_eq!(buffer.len_bytes(), document.len());
             assert_eq!(buffer.len_chars(), chars);
-            assert_eq!(buffer.len_lines(), LINE_COUNT as usize + 1);
-            assert_eq!(buffer.line_content(LINE_COUNT as usize - 1), LINE);
+            assert_eq!(buffer.len_lines(), lines as usize + 1);
+            assert_eq!(buffer.line_content(lines as usize - 1), LINE);
             assert_eq!(buffer.text(), document);
         },
     );
@@ -59,9 +71,14 @@ fn bench_large_unicode_buffer_load() {
 
 #[test]
 fn bench_batch_edits_preserve_snapshot() {
-    let document = large_document();
-    let edits: Vec<_> = (0..LINE_COUNT)
-        .step_by(100)
+    benchmark_buffer_edits(LINE_COUNT);
+}
+
+fn benchmark_buffer_edits(lines: u32) {
+    let document = large_document(lines);
+    let step = lines as usize / 1_000;
+    let edits: Vec<_> = (0..lines)
+        .step_by(step)
         .map(|line| {
             EditOperation::replace(
                 Range::new(Position::new(line, 0), Position::new(line, 6)),
@@ -71,7 +88,7 @@ fn bench_batch_edits_preserve_snapshot() {
         .collect();
     let edited_line = LINE.replacen("prefix", "updated", 1);
     measure(
-        "buffer/batch-edits/1000-of-100000-lines",
+        &format!("buffer/batch-edits/1000-of-{lines}-lines"),
         || {
             let buffer = Buffer::from_str(&document);
             let snapshot = buffer.snapshot();
@@ -86,7 +103,7 @@ fn bench_batch_edits_preserve_snapshot() {
             assert_eq!(buffer.len_chars(), snapshot.len_chars() + edits.len());
             assert_eq!(snapshot.text(), document);
             assert_eq!(buffer.len_lines(), snapshot.len_lines());
-            for line in (0..LINE_COUNT as usize).step_by(100) {
+            for line in (0..lines as usize).step_by(step) {
                 assert_eq!(buffer.line_content(line), edited_line);
                 assert_eq!(buffer.line_content(line + 1), LINE);
             }
@@ -96,30 +113,34 @@ fn bench_batch_edits_preserve_snapshot() {
 
 #[test]
 fn bench_unicode_literal_and_regex_search() {
+    benchmark_search(5_000);
+}
+
+fn benchmark_search(match_count: usize) {
     let matching_line = "TODO caf\u{e9} 123 \u{1f680}\n";
-    let document = format!("{matching_line}{}", "ordinary line\n".repeat(9)).repeat(5_000);
+    let document = format!("{matching_line}{}", "ordinary line\n".repeat(9)).repeat(match_count);
     let literal = SearchOptions::default();
     let regex = SearchOptions {
         regex: true,
         ..SearchOptions::default()
     };
     measure(
-        "search/literal/5000-matches",
+        &format!("search/literal/{match_count}-matches"),
         || (),
         |()| TextSearchEngine::find_all(&document, "caf\u{e9}", &literal),
         |matches| {
-            assert_eq!(matches.len(), 5_000);
+            assert_eq!(matches.len(), match_count);
             for hit in matches {
                 assert_eq!(&document[hit.start..hit.end], "caf\u{e9}");
             }
         },
     );
     measure(
-        "search/regex/5000-captures",
+        &format!("search/regex/{match_count}-captures"),
         || (),
         |()| TextSearchEngine::find_all(&document, r"TODO\s+(caf\x{e9})\s+(\d+)", &regex),
         |matches| {
-            assert_eq!(matches.len(), 5_000);
+            assert_eq!(matches.len(), match_count);
             for hit in matches {
                 assert_eq!(hit.captures.len(), 3);
                 let (start, end) = hit.captures[1];
@@ -132,11 +153,11 @@ fn bench_unicode_literal_and_regex_search() {
     let buffer = Buffer::from_str(&document);
     let query = SearchQuery::literal("caf\u{e9}");
     measure(
-        "search/buffer/5000-positioned-matches",
+        &format!("search/buffer/{match_count}-positioned-matches"),
         || (),
         |()| find_all(&buffer, &query),
         |matches| {
-            assert_eq!(matches.len(), 5_000);
+            assert_eq!(matches.len(), match_count);
             for (index, hit) in (0u32..).zip(matches) {
                 assert_eq!(
                     hit.range,
@@ -150,9 +171,13 @@ fn bench_unicode_literal_and_regex_search() {
 
 #[test]
 fn bench_sparse_line_diff() {
-    let original: Vec<_> = (0..10_000).map(|line| format!("line {line}")).collect();
+    benchmark_sparse_diff(10_000);
+}
+
+fn benchmark_sparse_diff(lines: usize) {
+    let original: Vec<_> = (0..lines).map(|line| format!("line {line}")).collect();
     let mut modified = original.clone();
-    for line in (100..10_000).step_by(500) {
+    for line in (100..lines).step_by(500) {
         modified[line] = format!("updated {line}");
     }
     modified.remove(500);
@@ -160,7 +185,7 @@ fn bench_sparse_line_diff() {
     let old: Vec<_> = original.iter().map(String::as_str).collect();
     let new: Vec<_> = modified.iter().map(String::as_str).collect();
     measure(
-        "diff/sparse/10000-lines",
+        &format!("diff/sparse/{lines}-lines"),
         || (),
         |()| compute_line_diff(&old, &new),
         |changes| {
@@ -185,6 +210,40 @@ fn bench_sparse_line_diff() {
             assert!(changes
                 .iter()
                 .any(|change| !matches!(change, LineDiff::Equal(_))));
+        },
+    );
+}
+
+#[test]
+#[ignore = "extended release performance profile"]
+fn bench_extended_million_line_buffer() {
+    benchmark_buffer_load(1_000_000);
+    benchmark_buffer_edits(1_000_000);
+}
+
+#[test]
+#[ignore = "extended release performance profile"]
+fn bench_extended_search_10k_100k_1m() {
+    for matches in [1_000, 10_000, 100_000] {
+        benchmark_search(matches);
+    }
+}
+
+#[test]
+#[ignore = "extended release performance profile"]
+fn bench_extended_diff_100k() {
+    benchmark_sparse_diff(100_000);
+    let old = vec!["old"; 4_096];
+    let new = vec!["new"; 4_096];
+    measure(
+        "diff/dense/4096-lines",
+        || (),
+        |()| compute_line_diff(&old, &new),
+        |diff| {
+            assert_eq!(diff.len(), old.len());
+            assert!(diff
+                .iter()
+                .all(|line| matches!(line, LineDiff::Modified(a, b) if a == "old" && b == "new")));
         },
     );
 }

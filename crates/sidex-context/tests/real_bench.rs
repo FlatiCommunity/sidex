@@ -4,12 +4,31 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::time::Instant;
 
+fn fixture_root() -> std::path::PathBuf {
+    std::env::var_os("SIDEX_BENCH_FIXTURE_ROOT").map_or_else(
+        || {
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .parent()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .to_path_buf()
+        },
+        std::path::PathBuf::from,
+    )
+}
+
+fn sample_count() -> usize {
+    std::env::var("SIDEX_BENCH_SAMPLES")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|count| (5..=101).contains(count))
+        .unwrap_or(5)
+}
+
 #[test]
 fn bench_chunk_sidex_agent_crate() {
-    let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .join("sidex-agent");
+    let crate_dir = fixture_root().join("crates/sidex-agent");
 
     assert!(
         crate_dir.is_dir(),
@@ -61,12 +80,7 @@ fn bench_chunk_sidex_agent_crate() {
 
 #[test]
 fn bench_chunk_go_server() {
-    let server_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join("sidexai/sidex-server");
+    let server_dir = fixture_root().join("sidexai/sidex-server");
 
     assert!(
         server_dir.is_dir(),
@@ -109,10 +123,13 @@ fn bench_chunk_go_server() {
 
 #[test]
 fn bench_index_and_search_generated_workspace() {
-    const FILES: usize = 128;
-    const SAMPLES: usize = 5;
+    benchmark_index(128);
+}
+
+fn benchmark_index(files: usize) {
+    let count = sample_count();
     let workspace = tempfile::tempdir().unwrap();
-    for file in 0..FILES {
+    for file in 0..files {
         let symbol = if file == 73 {
             "sentinelprobe"
         } else {
@@ -124,15 +141,15 @@ fn bench_index_and_search_generated_workspace() {
         std::fs::write(workspace.path().join(format!("file_{file:03}.rs")), source).unwrap();
     }
 
-    let mut index_samples = Vec::with_capacity(SAMPLES);
-    let mut search_samples = Vec::with_capacity(SAMPLES);
-    for sample in 0..=SAMPLES {
+    let mut index_samples = Vec::with_capacity(count);
+    let mut search_samples = Vec::with_capacity(count);
+    for sample in 0..=count {
         let mut index = IncrementalIndexer::new(workspace.path());
         let start = Instant::now();
         let stats = index.full_index().unwrap();
         let index_elapsed = start.elapsed();
-        assert_eq!(stats.files_indexed, FILES);
-        assert!(stats.chunks_indexed >= FILES * 2);
+        assert_eq!(stats.files_indexed, files);
+        assert!(stats.chunks_indexed >= files * 2);
         assert_eq!(index.chunk_count(), stats.chunks_indexed);
 
         let start = Instant::now();
@@ -156,25 +173,36 @@ fn bench_index_and_search_generated_workspace() {
 
     // Первый прогон служит прогревом. Временные показатели информационные.
     for (name, mut samples) in [
-        ("index/128-files", index_samples),
-        ("bm25/rare-symbol", search_samples),
+        (format!("index/{files}-files"), index_samples),
+        (
+            if files == 128 {
+                "bm25/rare-symbol".to_owned()
+            } else {
+                format!("bm25/rare-symbol/{files}-files")
+            },
+            search_samples,
+        ),
     ] {
         samples.sort_unstable();
         eprintln!(
-            "{name}: median={:?}, min={:?}, max={:?}, samples={SAMPLES}",
-            samples[SAMPLES / 2],
+            "{name}: median={:?}, p95={:?}, min={:?}, max={:?}, samples={count}",
+            samples[count / 2],
+            samples[(count * 95).div_ceil(100) - 1],
             samples[0],
-            samples[SAMPLES - 1]
+            samples[count - 1]
         );
     }
 }
 
 #[test]
 fn bench_bm25_replace_file() {
-    const FILES: usize = 128;
+    benchmark_bm25_update(128);
+}
+
+fn benchmark_bm25_update(files: usize) {
     const CHUNKS_PER_FILE: usize = 16;
     const REPLACED_FILE: usize = 73;
-    const SAMPLES: usize = 5;
+    let count = sample_count();
 
     // Синтетические чанки изолируют стоимость BM25 от парсинга и файловой системы.
     let make_chunks = |file: usize, marker: &str| {
@@ -198,7 +226,7 @@ fn bench_bm25_replace_file() {
             })
             .collect::<Vec<_>>()
     };
-    let original: Vec<_> = (0..FILES)
+    let original: Vec<_> = (0..files)
         .flat_map(|file| {
             let marker = if file == REPLACED_FILE {
                 "staleprobe"
@@ -218,10 +246,10 @@ fn bench_bm25_replace_file() {
             .cloned()
             .collect(),
     );
-    let mut removal_samples = Vec::with_capacity(SAMPLES);
-    let mut addition_samples = Vec::with_capacity(SAMPLES);
+    let mut removal_samples = Vec::with_capacity(count);
+    let mut addition_samples = Vec::with_capacity(count);
 
-    for sample in 0..=SAMPLES {
+    for sample in 0..=count {
         let mut index = Bm25Index::build(original.clone());
         let new_chunks = replacement.clone();
         assert_eq!(
@@ -232,13 +260,13 @@ fn bench_bm25_replace_file() {
         let start = Instant::now();
         index.remove_file(&file_path);
         let removal = start.elapsed();
-        assert_eq!(index.chunk_count(), (FILES - 1) * CHUNKS_PER_FILE);
+        assert_eq!(index.chunk_count(), (files - 1) * CHUNKS_PER_FILE);
         assert!(index.search("staleprobe", CHUNKS_PER_FILE).is_empty());
 
         let start = Instant::now();
         index.add_chunks(new_chunks);
         let addition = start.elapsed();
-        assert_eq!(index.chunk_count(), FILES * CHUNKS_PER_FILE);
+        assert_eq!(index.chunk_count(), files * CHUNKS_PER_FILE);
         assert!(index.search("staleprobe", CHUNKS_PER_FILE).is_empty());
         let fresh = index.search("freshprobe", CHUNKS_PER_FILE + 1);
         assert_eq!(fresh.len(), CHUNKS_PER_FILE);
@@ -268,15 +296,40 @@ fn bench_bm25_replace_file() {
     }
 
     for (name, mut samples) in [
-        ("bm25/remove-file/2048-chunks", removal_samples),
-        ("bm25/add-file/16-chunks", addition_samples),
+        (
+            format!("bm25/remove-file/{}-chunks", files * CHUNKS_PER_FILE),
+            removal_samples,
+        ),
+        (
+            if files == 128 {
+                "bm25/add-file/16-chunks".to_owned()
+            } else {
+                format!("bm25/add-file/16-of-{}-chunks", files * CHUNKS_PER_FILE)
+            },
+            addition_samples,
+        ),
     ] {
         samples.sort_unstable();
         eprintln!(
-            "{name}: median={:?}, min={:?}, max={:?}, samples={SAMPLES}",
-            samples[SAMPLES / 2],
+            "{name}: median={:?}, p95={:?}, min={:?}, max={:?}, samples={count}",
+            samples[count / 2],
+            samples[(count * 95).div_ceil(100) - 1],
             samples[0],
-            samples[SAMPLES - 1]
+            samples[count - 1]
         );
     }
+}
+
+#[test]
+#[ignore = "extended release performance profile"]
+fn bench_extended_index_1024_10000() {
+    benchmark_index(1_024);
+    benchmark_index(10_000);
+}
+
+#[test]
+#[ignore = "extended release performance profile"]
+fn bench_extended_bm25_10k_50k() {
+    benchmark_bm25_update(625);
+    benchmark_bm25_update(3_125);
 }

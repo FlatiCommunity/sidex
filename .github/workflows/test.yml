@@ -1,6 +1,16 @@
 name: Tests
 
 on:
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: Git revision for the release performance comparison
+        required: true
+        type: string
+      extended_performance:
+        description: Run the large-input performance profile
+        type: boolean
+        default: true
   push:
     branches: [main]
     paths:
@@ -75,6 +85,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Install Linux system dependencies
         if: runner.os == 'Linux'
@@ -85,7 +97,8 @@ jobs:
             libgtk-3-dev \
             libayatana-appindicator3-dev \
             librsvg2-dev \
-            libssl-dev
+            libssl-dev \
+            time
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -110,7 +123,13 @@ jobs:
 
       - name: Run optimized performance regressions
         if: runner.os == 'Linux'
-        run: cargo test -p sidex-text -p sidex-context --test editor_bench --test real_bench --locked --release -- --nocapture --test-threads=1
+        env:
+          SIDEX_BASELINE: ${{ github.event.pull_request.base.sha || github.event.before || inputs.baseline }}
+          SIDEX_EXTENDED: ${{ inputs.extended_performance }}
+        run: |
+          args=(--baseline "$SIDEX_BASELINE" --runs 3 --jobs 2)
+          if [ "$SIDEX_EXTENDED" = "true" ]; then args+=(--extended); fi
+          python3 scripts/performance-gate.py "${args[@]}"
 
   go-test:
     name: Go server (CGO and FTS5)
