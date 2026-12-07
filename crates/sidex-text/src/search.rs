@@ -2,7 +2,7 @@
 //!
 //! This module mirrors the search capabilities of Monaco's `FindModel` and
 //! `TextModelSearch`, providing `find_all`, `find_next`, `find_previous`,
-//! `replace_all`, and the full `find_matches` port of VS Code's
+//! `replace_all`, and Monaco-compatible `find_matches` over supported regex syntax,
 //! `TextModel.findMatches(searchString, searchScope, isRegex, matchCase,
 //! wordSeparators, captureMatches)`.
 
@@ -81,7 +81,7 @@ pub struct FindMatchesOptions {
     pub word_separators: Option<String>,
     /// Whether to capture groups.
     pub capture_matches: bool,
-    /// Maximum number of results (defaults to [`LIMIT_FIND_COUNT`]).
+    /// Maximum number of results per merged search range (defaults to [`LIMIT_FIND_COUNT`]).
     pub limit_result_count: usize,
 }
 
@@ -118,28 +118,84 @@ fn build_regex(query: &SearchQuery) -> Option<Regex> {
         .ok()
 }
 
+fn is_multiline_find(opts: &FindMatchesOptions) -> bool {
+    if opts.search_string.contains('\n') {
+        return true;
+    }
+    if !opts.is_regex {
+        return false;
+    }
+    let mut chars = opts.search_string.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' && matches!(chars.next(), Some('n' | 'r' | 'W')) {
+            return true;
+        }
+    }
+    false
+}
+
 fn build_find_regex(opts: &FindMatchesOptions) -> Option<Regex> {
     if opts.search_string.is_empty() {
         return None;
     }
 
-    let mut pattern = if opts.is_regex {
+    let pattern = if opts.is_regex {
         opts.search_string.clone()
     } else {
         regex::escape(&opts.search_string)
     };
 
-    if let Some(ref seps) = opts.word_separators {
-        if !seps.is_empty() {
-            pattern = format!(r"\b(?:{pattern})\b");
-        }
-    }
-
     RegexBuilder::new(&pattern)
         .case_insensitive(!opts.match_case)
-        .multi_line(true)
+        .multi_line(is_multiline_find(opts))
         .build()
         .ok()
+}
+
+/// Monaco classifies the characters on either side of each match using the
+/// configured separators, rather than a regular expression's word class.
+fn valid_word_match(text: &str, start: usize, end: usize, separators: Option<&str>) -> bool {
+    let Some(separators) = separators.filter(|value| !value.is_empty()) else {
+        return true;
+    };
+    let boundary = |ch: char| matches!(ch, ' ' | '\t') || separators.contains(ch);
+    let matched = &text[start..end];
+    let left = start == 0
+        || text[..start]
+            .chars()
+            .next_back()
+            .is_some_and(|ch| boundary(ch) || matches!(ch, '\r' | '\n'))
+        || matched.chars().next().is_some_and(boundary);
+    let right = end == text.len()
+        || text[end..]
+            .chars()
+            .next()
+            .is_some_and(|ch| boundary(ch) || matches!(ch, '\r' | '\n'))
+        || matched.chars().next_back().is_some_and(boundary);
+    left && right
+}
+
+/// Monaco searches a multiline range using LF, even for CRLF documents.
+/// Retain the removed CR offsets to recover byte positions in the original.
+fn normalize_search_scope(text: &str) -> (std::borrow::Cow<'_, str>, Vec<usize>) {
+    if !text.contains('\r') {
+        return (std::borrow::Cow::Borrowed(text), Vec::new());
+    }
+    let mut normalized = String::with_capacity(text.len());
+    let mut removed = Vec::new();
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\r' {
+            if chars.peek() == Some(&'\n') {
+                removed.push(normalized.len());
+                chars.next();
+            }
+            normalized.push('\n');
+        } else {
+            normalized.push(ch);
+        }
+    }
+    (std::borrow::Cow::Owned(normalized), removed)
 }
 
 /// Convert a search position through the rope, preserving the EOF fallback.
@@ -449,11 +505,30 @@ pub fn replace_all(buffer: &Buffer, query: &SearchQuery, replacement: &str) -> V
         .collect()
 }
 
-/// Full port of VS Code's `TextModel.findMatches`.
+/// Monaco-compatible search over the subset supported by Rust's regex engine.
 ///
 /// Supports regex, case sensitivity, word separators for whole-word matching,
 /// optional capture groups, search scopes, and a result-count limit.
 pub fn find_matches(buffer: &Buffer, opts: &FindMatchesOptions) -> Vec<FindMatch> {
+    find_matches_from(buffer, opts, None, false)
+}
+
+fn clamp_model_position(buffer: &Buffer, position: Position) -> Position {
+    let full = buffer.get_full_model_range();
+    if position.line >= full.end.line {
+        return position.min(full.end);
+    }
+    let line_length =
+        u32::try_from(buffer.line_content_len(position.line as usize)).unwrap_or(u32::MAX);
+    Position::new(position.line, position.column.min(line_length))
+}
+
+fn find_matches_from(
+    buffer: &Buffer,
+    opts: &FindMatchesOptions,
+    from: Option<Position>,
+    keep_last: bool,
+) -> Vec<FindMatch> {
     let Some(re) = build_find_regex(opts) else {
         return Vec::new();
     };
@@ -462,69 +537,272 @@ pub fn find_matches(buffer: &Buffer, opts: &FindMatchesOptions) -> Vec<FindMatch
 
     let scopes: Vec<Range> = match &opts.search_scope {
         Some(ranges) if !ranges.is_empty() => {
-            let mut sorted = ranges.clone();
+            let mut sorted: Vec<_> = ranges
+                .iter()
+                .map(|range| {
+                    Range::new(
+                        clamp_model_position(buffer, range.start),
+                        clamp_model_position(buffer, range.end),
+                    )
+                })
+                .collect();
             sorted.sort_by_key(|r| r.start);
-            sorted
+            let mut merged: Vec<Range> = Vec::new();
+            for range in sorted {
+                if let Some(last) = merged.last_mut() {
+                    if range.start < last.end {
+                        last.end = last.end.max(range.end);
+                        continue;
+                    }
+                }
+                merged.push(range);
+            }
+            merged
         }
         _ => vec![buffer.get_full_model_range()],
     };
 
-    let limit = opts.limit_result_count;
+    if opts.limit_result_count == 0 {
+        return Vec::new();
+    }
     let mut results = Vec::new();
 
     for scope in &scopes {
-        if results.len() >= limit {
-            break;
-        }
+        let mut count = 0;
         let scope_byte_start = position_to_byte_offset(buffer, scope.start);
         let scope_byte_end = position_to_byte_offset(buffer, scope.end);
         let Some(scope_text) = text.get(scope_byte_start..scope_byte_end) else {
             continue;
         };
 
-        if opts.capture_matches {
-            for caps in re.captures_iter(scope_text) {
-                if results.len() >= limit {
+        let (normalized, removed) = normalize_search_scope(scope_text);
+        let from = from.map_or(0, |position| {
+            let offset =
+                position_to_byte_offset(buffer, position).clamp(scope_byte_start, scope_byte_end);
+            normalize_search_scope(&text[scope_byte_start..offset])
+                .0
+                .len()
+        });
+        let original_offset =
+            |offset: usize| scope_byte_start + offset + removed.partition_point(|&cr| cr < offset);
+        let mut collect = |part: &str, base: usize| {
+            if count >= opts.limit_result_count || base + part.len() < from {
+                return (false, count >= opts.limit_result_count);
+            }
+            let initial_count = count;
+            let mut cursor = from.saturating_sub(base);
+            let mut push = |m: regex::Match<'_>, matches: Vec<String>| {
+                if valid_word_match(part, m.start(), m.end(), opts.word_separators.as_deref()) {
+                    if keep_last {
+                        results.clear();
+                    }
+                    results.push(FindMatch {
+                        range: Range::new(
+                            buffer.byte_to_position(original_offset(base + m.start())),
+                            buffer.byte_to_position(original_offset(base + m.end())),
+                        ),
+                        matches,
+                    });
+                    count += 1;
+                }
+                count >= opts.limit_result_count
+            };
+            while cursor <= part.len() {
+                let (start, end, stop) = if opts.capture_matches {
+                    let Some(caps) = re.captures_at(part, cursor) else {
+                        break;
+                    };
+                    let groups = caps
+                        .iter()
+                        .map(|m| m.map_or(String::new(), |m| m.as_str().to_owned()))
+                        .collect();
+                    let m = caps.get(0).unwrap();
+                    (m.start(), m.end(), push(m, groups))
+                } else {
+                    let Some(m) = re.find_at(part, cursor) else {
+                        break;
+                    };
+                    (m.start(), m.end(), push(m, Vec::new()))
+                };
+                if stop || end == part.len() {
                     break;
                 }
-                let full = caps.get(0).unwrap();
-                let abs_start = scope_byte_start + full.start();
-                let abs_end = scope_byte_start + full.end();
-                let start_pos = buffer.byte_to_position(abs_start);
-                let end_pos = buffer.byte_to_position(abs_end);
-
-                let mut groups = Vec::new();
-                for i in 0..caps.len() {
-                    groups.push(
-                        caps.get(i)
-                            .map_or(String::new(), |m| m.as_str().to_string()),
-                    );
+                cursor = if start == end {
+                    end + part[end..].chars().next().unwrap().len_utf8()
+                } else {
+                    end
+                };
+            }
+            (count > initial_count, count >= opts.limit_result_count)
+        };
+        if is_multiline_find(opts) {
+            collect(&normalized, 0);
+        } else if keep_last {
+            let mut end = normalized.len();
+            for line in normalized.rsplit('\n') {
+                let base = end - line.len();
+                if collect(line, base).0 {
+                    break;
                 }
-
-                results.push(FindMatch {
-                    range: Range::new(start_pos, end_pos),
-                    matches: groups,
-                });
+                end = base.saturating_sub(1);
             }
         } else {
-            for m in re.find_iter(scope_text) {
-                if results.len() >= limit {
+            let mut base = 0;
+            for line in normalized.split('\n') {
+                if collect(line, base).1 {
                     break;
                 }
-                let abs_start = scope_byte_start + m.start();
-                let abs_end = scope_byte_start + m.end();
-                let start_pos = buffer.byte_to_position(abs_start);
-                let end_pos = buffer.byte_to_position(abs_end);
-
-                results.push(FindMatch {
-                    range: Range::new(start_pos, end_pos),
-                    matches: Vec::new(),
-                });
+                base += line.len() + 1;
             }
         }
     }
 
     results
+}
+
+/// Finds the next Monaco-style match, wrapping to the start of the document.
+/// The cursor uses the native scalar-column representation; callers convert UTF-16 at the boundary.
+pub fn find_next_match(
+    buffer: &Buffer,
+    opts: &FindMatchesOptions,
+    from: Position,
+) -> Option<FindMatch> {
+    let full = buffer.get_full_model_range();
+    let from = clamp_model_position(buffer, from);
+    let mut query = opts.clone();
+    query.limit_result_count = 1;
+    let literal = !opts.is_regex && !is_multiline_find(opts);
+    let start = if literal {
+        from
+    } else {
+        Position::new(from.line, 0)
+    };
+    query.search_scope = Some(vec![Range::new(start, full.end)]);
+    if let Some(found) = find_matches_from(buffer, &query, (!literal).then_some(from), false)
+        .into_iter()
+        .next()
+    {
+        return Some(found);
+    }
+    query.search_scope = None;
+    find_matches(buffer, &query).into_iter().next()
+}
+
+/// Finds the previous Monaco-style match, wrapping to the end of the document.
+/// Monaco searches the prefix ending at the cursor, including its scope boundaries.
+pub fn find_previous_match(
+    buffer: &Buffer,
+    opts: &FindMatchesOptions,
+    from: Position,
+) -> Option<FindMatch> {
+    let full = buffer.get_full_model_range();
+    let mut query = opts.clone();
+    query.limit_result_count = if is_multiline_find(opts) {
+        10 * LIMIT_FIND_COUNT
+    } else {
+        usize::MAX
+    };
+    query.search_scope = Some(vec![Range::new(
+        full.start,
+        clamp_model_position(buffer, from),
+    )]);
+    if let Some(found) = find_matches_from(buffer, &query, None, true).pop() {
+        return Some(found);
+    }
+    query.search_scope = None;
+    find_matches_from(buffer, &query, None, true).pop()
+}
+
+/// Builds the Monaco replacement subset: numbered captures, the entire match,
+/// escaped dollar/backslash/newline/tab, and per-capture case modifiers.
+fn expand_monaco_replacement(template: &str, groups: &[String]) -> String {
+    let mut result = String::new();
+    let mut chars = template.chars().peekable();
+    let mut case_ops = Vec::new();
+    while let Some(ch) = chars.next() {
+        match (ch, chars.peek().copied()) {
+            ('\\', Some(next @ ('\\' | 'n' | 't' | 'u' | 'U' | 'l' | 'L'))) => {
+                chars.next();
+                match next {
+                    'n' => result.push('\n'),
+                    't' => result.push('\t'),
+                    '\\' => result.push('\\'),
+                    _ => case_ops.push(next),
+                }
+            }
+            ('$', Some('$')) => {
+                chars.next();
+                result.push('$');
+            }
+            ('$', Some(next)) if next == '&' || next.is_ascii_digit() => {
+                chars.next();
+                let mut index = next.to_digit(10).unwrap_or(0) as usize;
+                let mut suffix = String::new();
+                if index > 0 {
+                    if let Some(second) = chars.peek().copied().filter(char::is_ascii_digit) {
+                        chars.next();
+                        index = index * 10 + second.to_digit(10).unwrap() as usize;
+                    }
+                    while index >= groups.len() && index > 0 {
+                        suffix.insert(0, char::from_digit((index % 10) as u32, 10).unwrap());
+                        index /= 10;
+                    }
+                }
+                if index == 0 && !suffix.is_empty() {
+                    result.push('$');
+                    result.push_str(&suffix);
+                } else if let Some(group) = groups.get(index) {
+                    let mut op = 0;
+                    for ch in group.chars().chain(suffix.chars()) {
+                        match case_ops.get(op) {
+                            Some('u' | 'U') => result.extend(ch.to_uppercase()),
+                            Some('l' | 'L') => result.extend(ch.to_lowercase()),
+                            _ => result.push(ch),
+                        }
+                        if matches!(case_ops.get(op), Some('u' | 'l')) {
+                            op += 1;
+                        }
+                    }
+                }
+                case_ops.clear();
+            }
+            ('\\' | '$', Some(next)) => {
+                result.push(ch);
+                result.push(next);
+                chars.next();
+            }
+            _ => result.push(ch),
+        }
+    }
+    result
+}
+
+/// Computes Monaco-style replacements for the selected ranges without changing
+/// the low-level literal replacement API. The caller applies the resulting edits.
+pub fn replace_matches(
+    buffer: &Buffer,
+    opts: &FindMatchesOptions,
+    replacement: &str,
+) -> Vec<EditOperation> {
+    let mut query = opts.clone();
+    query.capture_matches = opts.is_regex;
+    query.limit_result_count = usize::MAX;
+    find_matches(buffer, &query)
+        .into_iter()
+        .map(|m| {
+            let text = if opts.is_regex {
+                expand_monaco_replacement(replacement, &m.matches)
+            } else {
+                replacement.to_owned()
+            };
+            let text = if text.contains(['\r', '\n']) {
+                crate::normalize_line_endings(&text, buffer.get_eol())
+            } else {
+                text
+            };
+            EditOperation::replace(m.range, text)
+        })
+        .collect()
 }
 
 #[cfg(test)]

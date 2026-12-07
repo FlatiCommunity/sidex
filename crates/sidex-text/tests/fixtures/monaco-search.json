@@ -1,0 +1,354 @@
+[
+  {
+    "name": "custom separators",
+    "text": "x_foo foo-foo foo.bar",
+    "pattern": "foo",
+    "separators": "-.",
+    "expected": [
+      {
+        "range": [
+          1,
+          7,
+          1,
+          10
+        ],
+        "groups": [
+          "foo"
+        ]
+      },
+      {
+        "range": [
+          1,
+          11,
+          1,
+          14
+        ],
+        "groups": [
+          "foo"
+        ]
+      },
+      {
+        "range": [
+          1,
+          15,
+          1,
+          18
+        ],
+        "groups": [
+          "foo"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "selection creates boundaries",
+    "text": "catfish",
+    "pattern": "cat",
+    "separators": " ",
+    "scope": [
+      1,
+      1,
+      1,
+      4
+    ],
+    "expected": [
+      {
+        "range": [
+          1,
+          1,
+          1,
+          4
+        ],
+        "groups": [
+          "cat"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "line anchors CRLF",
+    "text": "foo\r\nfoo\r\nbar",
+    "pattern": "^foo$",
+    "regex": true,
+    "expected": [
+      {
+        "range": [
+          1,
+          1,
+          1,
+          4
+        ],
+        "groups": [
+          "foo"
+        ]
+      },
+      {
+        "range": [
+          2,
+          1,
+          2,
+          4
+        ],
+        "groups": [
+          "foo"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "multiline CRLF and astral character",
+    "text": "a🚀\r\nb",
+    "pattern": "🚀\nb",
+    "expected": [
+      {
+        "range": [
+          1,
+          2,
+          2,
+          2
+        ],
+        "groups": [
+          "🚀\nb"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "empty matches at line boundaries",
+    "text": "🚀\n",
+    "pattern": "^|$",
+    "regex": true,
+    "expected": [
+      {
+        "range": [
+          1,
+          1,
+          1,
+          1
+        ],
+        "groups": [
+          ""
+        ]
+      },
+      {
+        "range": [
+          1,
+          3,
+          1,
+          3
+        ],
+        "groups": [
+          ""
+        ]
+      },
+      {
+        "range": [
+          2,
+          1,
+          2,
+          1
+        ],
+        "groups": [
+          ""
+        ]
+      }
+    ]
+  },
+  {
+    "name": "optional capture",
+    "text": "b ab",
+    "pattern": "(a)?(b)",
+    "regex": true,
+    "expected": [
+      {
+        "range": [
+          1,
+          1,
+          1,
+          2
+        ],
+        "groups": [
+          "b",
+          "",
+          "b"
+        ]
+      },
+      {
+        "range": [
+          1,
+          3,
+          1,
+          5
+        ],
+        "groups": [
+          "ab",
+          "a",
+          "b"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "regex next from middle",
+    "text": "aaaa\nz",
+    "pattern": "a+",
+    "regex": true,
+    "mode": "next",
+    "cursor": [
+      1,
+      3
+    ],
+    "expected": [
+      {
+        "range": [
+          1,
+          3,
+          1,
+          5
+        ],
+        "groups": [
+          "aa"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "regex previous prefix",
+    "text": "aaaa\nz",
+    "pattern": "a+",
+    "regex": true,
+    "mode": "previous",
+    "cursor": [
+      1,
+      3
+    ],
+    "expected": [
+      {
+        "range": [
+          1,
+          1,
+          1,
+          3
+        ],
+        "groups": [
+          "aa"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "next wraps",
+    "text": "foo\nbar",
+    "pattern": "foo",
+    "regex": true,
+    "mode": "next",
+    "cursor": [
+      2,
+      4
+    ],
+    "expected": [
+      {
+        "range": [
+          1,
+          1,
+          1,
+          4
+        ],
+        "groups": [
+          "foo"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "previous wraps",
+    "text": "foo\nbar",
+    "pattern": "foo",
+    "regex": true,
+    "mode": "previous",
+    "cursor": [
+      1,
+      1
+    ],
+    "expected": [
+      {
+        "range": [
+          1,
+          1,
+          1,
+          4
+        ],
+        "groups": [
+          "foo"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "regex replace captures and case",
+    "text": "foo12 bar3",
+    "pattern": "([a-z]+)([0-9]+)",
+    "regex": true,
+    "mode": "replace",
+    "replacement": "$2-\\U$1-$$",
+    "expectedText": "12-FOO-$ 3-BAR-$"
+  },
+  {
+    "name": "literal replacement stays literal",
+    "text": "foo foo",
+    "pattern": "foo",
+    "mode": "replace",
+    "replacement": "$1",
+    "expectedText": "$1 $1"
+  },
+  {
+    "name": "replacement uses model CRLF",
+    "text": "foo\r\nbar",
+    "pattern": "foo",
+    "regex": true,
+    "mode": "replace",
+    "replacement": "one\\ntwo",
+    "expectedText": "one\r\ntwo\r\nbar"
+  },
+  {
+    "name": "Unicode scalar versus UTF16",
+    "text": "a🚀b",
+    "pattern": ".",
+    "regex": true,
+    "expected": [
+      {
+        "range": [
+          1,
+          1,
+          1,
+          2
+        ],
+        "groups": [
+          "a"
+        ]
+      },
+      {
+        "range": [
+          1,
+          2,
+          1,
+          4
+        ],
+        "groups": [
+          "🚀"
+        ]
+      },
+      {
+        "range": [
+          1,
+          4,
+          1,
+          5
+        ],
+        "groups": [
+          "b"
+        ]
+      }
+    ]
+  }
+]
