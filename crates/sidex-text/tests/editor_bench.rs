@@ -1,4 +1,5 @@
 use sidex_text::diff::{compute_line_diff, LineDiff};
+use sidex_text::search::{find_all, SearchQuery};
 use sidex_text::{Buffer, EditOperation, Position, Range, SearchOptions, TextSearchEngine};
 use std::time::Instant;
 
@@ -125,6 +126,23 @@ fn bench_unicode_literal_and_regex_search() {
                 assert_eq!(&document[start..end], "caf\u{e9}");
                 let (start, end) = hit.captures[2];
                 assert_eq!(&document[start..end], "123");
+            }
+        },
+    );
+    let buffer = Buffer::from_str(&document);
+    let query = SearchQuery::literal("caf\u{e9}");
+    measure(
+        "search/buffer/5000-positioned-matches",
+        || (),
+        |()| find_all(&buffer, &query),
+        |matches| {
+            assert_eq!(matches.len(), 5_000);
+            for (index, hit) in (0u32..).zip(matches) {
+                assert_eq!(
+                    hit.range,
+                    Range::new(Position::new(index * 10, 5), Position::new(index * 10, 9))
+                );
+                assert_eq!(hit.text, "caf\u{e9}");
             }
         },
     );

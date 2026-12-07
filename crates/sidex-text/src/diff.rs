@@ -5,6 +5,8 @@
 //! Monaco's inline-diff and merge-editor views.
 
 use serde::{Deserialize, Serialize};
+use similar::algorithms::{myers, Capture, Replace};
+use similar::DiffTag;
 
 /// A contiguous block of changes between two texts.
 ///
@@ -41,110 +43,26 @@ pub enum LineDiff {
 ///
 /// Returns a list of `DiffChange` blocks. Equal runs are not represented
 /// explicitly — only the changed regions are returned.
-#[allow(
-    clippy::many_single_char_names,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss
-)]
 fn myers_diff<T: PartialEq>(old: &[T], new: &[T]) -> Vec<DiffChange> {
-    let n = old.len();
-    let m = new.len();
-    let max = n + m;
-
-    if max == 0 {
-        return Vec::new();
-    }
-
-    // V maps k → x; stored with offset so negative k works.
-    let offset = max;
-    let v_size = 2 * max + 1;
-    let mut v: Vec<usize> = vec![0; v_size];
-    // Store the trace so we can reconstruct the path.
-    let mut trace: Vec<Vec<usize>> = Vec::new();
-
-    'outer: for d in 0..=max {
-        trace.push(v.clone());
-        let mut k = -(d as isize);
-        while k <= d as isize {
-            let idx = (k + offset as isize) as usize;
-
-            let mut x = if k == -(d as isize) || (k != d as isize && v[idx - 1] < v[idx + 1]) {
-                v[idx + 1]
-            } else {
-                v[idx - 1] + 1
-            };
-            let mut y = (x as isize - k) as usize;
-
-            while x < n && y < m && old[x] == new[y] {
-                x += 1;
-                y += 1;
-            }
-
-            v[idx] = x;
-
-            if x >= n && y >= m {
-                break 'outer;
-            }
-
-            k += 2;
-        }
-    }
-
-    // Backtrack to find the edit script.
-    let mut changes: Vec<DiffChange> = Vec::new();
-    let mut x = n;
-    let mut y = m;
-
-    for d in (0..trace.len()).rev() {
-        let v_d = &trace[d];
-        let k = x as isize - y as isize;
-
-        let prev_k = if k == -(d as isize)
-            || (k != d as isize
-                && v_d[(k - 1 + offset as isize) as usize]
-                    < v_d[(k + 1 + offset as isize) as usize])
-        {
-            k + 1
-        } else {
-            k - 1
-        };
-
-        let prev_x = v_d[(prev_k + offset as isize) as usize];
-        let prev_y = (prev_x as isize - prev_k) as usize;
-
-        // Walk back the snake (diagonal)
-        while x > prev_x && y > prev_y {
-            x -= 1;
-            y -= 1;
-        }
-
-        if d == 0 {
-            break;
-        }
-
-        if prev_x < x {
-            // Deletion from original
-            changes.push(DiffChange {
-                original_start: prev_x,
-                original_length: x - prev_x,
-                modified_start: prev_y,
-                modified_length: 0,
-            });
-        } else if prev_y < y {
-            // Insertion into modified
-            changes.push(DiffChange {
-                original_start: prev_x,
-                original_length: 0,
-                modified_start: prev_y,
-                modified_length: y - prev_y,
-            });
-        }
-
-        x = prev_x;
-        y = prev_y;
-    }
-
-    changes.reverse();
+    // Divide-and-conquer Myers сохраняет линейный объём рабочих векторов,
+    // исключая накопление полной истории диагоналей при больших изменениях.
+    let mut capture = Replace::new(Capture::new());
+    myers::diff(&mut capture, old, 0..old.len(), new, 0..new.len())
+        .expect("infallible diff capture");
+    let changes: Vec<_> = capture
+        .into_inner()
+        .into_ops()
+        .iter()
+        .filter_map(|op| {
+            let (tag, old, new) = op.as_tag_tuple();
+            (tag != DiffTag::Equal).then_some(DiffChange {
+                original_start: old.start,
+                original_length: old.len(),
+                modified_start: new.start,
+                modified_length: new.len(),
+            })
+        })
+        .collect();
     merge_adjacent_changes(&changes)
 }
 
@@ -386,6 +304,76 @@ mod tests {
         let diff = compute_line_diff(&orig, &modi);
         assert_eq!(diff.len(), 2);
         assert!(diff.iter().all(|d| matches!(d, LineDiff::Modified(_, _))));
+    }
+
+    #[test]
+    fn line_diff_large_complete_replacement() {
+        let old = vec!["old"; 4_096];
+        let new = vec!["new"; 4_096];
+        let diff = compute_line_diff(&old, &new);
+        assert_eq!(diff.len(), old.len());
+        assert!(diff.iter().all(|entry| {
+            matches!(entry, LineDiff::Modified(before, after) if before == "old" && after == "new")
+        }));
+    }
+
+    #[test]
+    fn diff_reconstructs_small_sequences_with_minimal_edit_distance() {
+        let inputs: Vec<Vec<char>> = (0..=5)
+            .flat_map(|len| {
+                (0..(1 << len)).map(move |bits| {
+                    (0..len)
+                        .map(|index| {
+                            if bits & (1 << index) == 0 {
+                                'a'
+                            } else {
+                                '\u{03b2}'
+                            }
+                        })
+                        .collect()
+                })
+            })
+            .collect();
+        for old in &inputs {
+            for new in &inputs {
+                let changes = myers_diff(old, new);
+                let mut reconstructed = Vec::new();
+                let mut old_pos = 0;
+                let mut new_pos = 0;
+                let mut distance = 0;
+                for change in changes {
+                    assert_eq!(
+                        &old[old_pos..change.original_start],
+                        &new[new_pos..change.modified_start],
+                        "old={old:?}, new={new:?}, change={change:?}"
+                    );
+                    reconstructed.extend_from_slice(&old[old_pos..change.original_start]);
+                    new_pos = change.modified_start + change.modified_length;
+                    old_pos = change.original_start + change.original_length;
+                    reconstructed.extend_from_slice(&new[change.modified_start..new_pos]);
+                    distance += change.original_length + change.modified_length;
+                }
+                reconstructed.extend_from_slice(&old[old_pos..]);
+                assert_eq!(&reconstructed, new);
+
+                // Независимое динамическое программирование для расстояния insert/delete.
+                let mut row: Vec<usize> = (0..=new.len()).collect();
+                for (i, a) in old.iter().enumerate() {
+                    let mut diagonal = row[0];
+                    row[0] = i + 1;
+                    for (j, b) in new.iter().enumerate() {
+                        let above = row[j + 1];
+                        row[j + 1] = if a == b {
+                            diagonal
+                        } else {
+                            1 + above.min(row[j])
+                        };
+                        diagonal = above;
+                    }
+                }
+                assert_eq!(distance, row[new.len()], "old={old:?}, new={new:?}");
+            }
+        }
     }
 
     // ── merge_adjacent_changes ───────────────────────────────────────

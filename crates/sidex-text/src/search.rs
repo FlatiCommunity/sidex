@@ -109,7 +109,7 @@ fn build_regex(query: &SearchQuery) -> Option<Regex> {
     };
 
     if query.whole_word {
-        pattern = format!(r"\b{pattern}\b");
+        pattern = format!(r"\b(?:{pattern})\b");
     }
 
     RegexBuilder::new(&pattern)
@@ -131,7 +131,7 @@ fn build_find_regex(opts: &FindMatchesOptions) -> Option<Regex> {
 
     if let Some(ref seps) = opts.word_separators {
         if !seps.is_empty() {
-            pattern = format!(r"\b{pattern}\b");
+            pattern = format!(r"\b(?:{pattern})\b");
         }
     }
 
@@ -142,47 +142,25 @@ fn build_find_regex(opts: &FindMatchesOptions) -> Option<Regex> {
         .ok()
 }
 
-/// Convert a byte offset in `text` to a `(line, column)` pair.
-fn byte_offset_to_position(text: &str, byte_offset: usize) -> Position {
-    let mut line: u32 = 0;
-    let mut col: u32 = 0;
-    for (i, c) in text.char_indices() {
-        if i == byte_offset {
-            return Position::new(line, col);
-        }
-        if c == '\n' {
-            line += 1;
-            col = 0;
-        } else {
-            col += 1;
-        }
+/// Convert a search position through the rope, preserving the EOF fallback.
+fn position_to_byte_offset(buffer: &Buffer, pos: Position) -> usize {
+    let line = pos.line as usize;
+    let column = pos.column as usize;
+    if line >= buffer.len_lines() {
+        return buffer.len_bytes();
     }
-    Position::new(line, col)
+    let line_len = buffer.line_len_chars(line);
+    if column > line_len || (column == line_len && line + 1 < buffer.len_lines()) {
+        return buffer.len_bytes();
+    }
+    buffer.char_to_byte(buffer.position_to_offset(pos))
 }
 
-/// Convert a `Position` to a byte offset in `text`.
-fn position_to_byte_offset(text: &str, pos: Position) -> usize {
-    let mut line: u32 = 0;
-    let mut col: u32 = 0;
-    for (i, c) in text.char_indices() {
-        if line == pos.line && col == pos.column {
-            return i;
-        }
-        if c == '\n' {
-            line += 1;
-            col = 0;
-        } else {
-            col += 1;
-        }
-    }
-    text.len()
-}
-
-fn collect_matches(text: &str, re: &Regex) -> Vec<SearchMatch> {
+fn collect_matches(buffer: &Buffer, text: &str, re: &Regex) -> Vec<SearchMatch> {
     re.find_iter(text)
         .map(|m| {
-            let start = byte_offset_to_position(text, m.start());
-            let end = byte_offset_to_position(text, m.end());
+            let start = buffer.byte_to_position(m.start());
+            let end = buffer.byte_to_position(m.end());
             SearchMatch {
                 range: Range::new(start, end),
                 text: m.as_str().to_string(),
@@ -331,12 +309,16 @@ impl TextSearchEngine {
         from: usize,
         options: &SearchOptions,
     ) -> Option<Match> {
+        if from > text.len() {
+            return None;
+        }
         let re = Self::build_regex(query, options)?;
-        re.find_at(text, from).map(|m| Match {
-            start: m.start(),
-            end: m.end(),
-            captures: vec![(m.start(), m.end())],
-        })
+        re.find_at(text, text.ceil_char_boundary(from))
+            .map(|m| Match {
+                start: m.start(),
+                end: m.end(),
+                captures: vec![(m.start(), m.end())],
+            })
     }
 
     /// Finds the previous match ending before byte offset `from`.
@@ -347,16 +329,14 @@ impl TextSearchEngine {
         options: &SearchOptions,
     ) -> Option<Match> {
         let re = Self::build_regex(query, options)?;
-        let search_text = if from <= text.len() {
-            &text[..from]
-        } else {
-            text
-        };
-        re.find_iter(search_text).last().map(|m| Match {
-            start: m.start(),
-            end: m.end(),
-            captures: vec![(m.start(), m.end())],
-        })
+        re.find_iter(text)
+            .take_while(|m| m.end() <= from)
+            .last()
+            .map(|m| Match {
+                start: m.start(),
+                end: m.end(),
+                captures: vec![(m.start(), m.end())],
+            })
     }
 
     /// Replaces a single match range with `replacement`.
@@ -397,7 +377,7 @@ impl TextSearchEngine {
             regex::escape(query)
         };
         if options.whole_word {
-            pattern = format!(r"\b{pattern}\b");
+            pattern = format!(r"\b(?:{pattern})\b");
         }
         RegexBuilder::new(&pattern)
             .case_insensitive(!options.case_sensitive)
@@ -415,17 +395,17 @@ pub fn find_all(buffer: &Buffer, query: &SearchQuery) -> Vec<SearchMatch> {
         return Vec::new();
     };
     let text = buffer.text();
-    collect_matches(&text, &re)
+    collect_matches(buffer, &text, &re)
 }
 
 /// Finds the next match of `query` at or after `from`.
 pub fn find_next(buffer: &Buffer, query: &SearchQuery, from: Position) -> Option<SearchMatch> {
     let re = build_regex(query)?;
     let text = buffer.text();
-    let byte_start = position_to_byte_offset(&text, from);
+    let byte_start = position_to_byte_offset(buffer, from);
     re.find_at(&text, byte_start).map(|m| {
-        let start = byte_offset_to_position(&text, m.start());
-        let end = byte_offset_to_position(&text, m.end());
+        let start = buffer.byte_to_position(m.start());
+        let end = buffer.byte_to_position(m.end());
         SearchMatch {
             range: Range::new(start, end),
             text: m.as_str().to_string(),
@@ -437,16 +417,18 @@ pub fn find_next(buffer: &Buffer, query: &SearchQuery, from: Position) -> Option
 pub fn find_previous(buffer: &Buffer, query: &SearchQuery, from: Position) -> Option<SearchMatch> {
     let re = build_regex(query)?;
     let text = buffer.text();
-    let byte_end = position_to_byte_offset(&text, from);
-    let search_text = &text[..byte_end];
-    re.find_iter(search_text).last().map(|m| {
-        let start = byte_offset_to_position(&text, m.start());
-        let end = byte_offset_to_position(&text, m.end());
-        SearchMatch {
-            range: Range::new(start, end),
-            text: m.as_str().to_string(),
-        }
-    })
+    let byte_end = position_to_byte_offset(buffer, from);
+    re.find_iter(&text)
+        .take_while(|m| m.end() <= byte_end)
+        .last()
+        .map(|m| {
+            let start = buffer.byte_to_position(m.start());
+            let end = buffer.byte_to_position(m.end());
+            SearchMatch {
+                range: Range::new(start, end),
+                text: m.as_str().to_string(),
+            }
+        })
 }
 
 /// Computes replacement [`EditOperation`]s for every match of `query`,
@@ -494,9 +476,11 @@ pub fn find_matches(buffer: &Buffer, opts: &FindMatchesOptions) -> Vec<FindMatch
         if results.len() >= limit {
             break;
         }
-        let scope_byte_start = position_to_byte_offset(&text, scope.start);
-        let scope_byte_end = position_to_byte_offset(&text, scope.end);
-        let scope_text = &text[scope_byte_start..scope_byte_end];
+        let scope_byte_start = position_to_byte_offset(buffer, scope.start);
+        let scope_byte_end = position_to_byte_offset(buffer, scope.end);
+        let Some(scope_text) = text.get(scope_byte_start..scope_byte_end) else {
+            continue;
+        };
 
         if opts.capture_matches {
             for caps in re.captures_iter(scope_text) {
@@ -506,8 +490,8 @@ pub fn find_matches(buffer: &Buffer, opts: &FindMatchesOptions) -> Vec<FindMatch
                 let full = caps.get(0).unwrap();
                 let abs_start = scope_byte_start + full.start();
                 let abs_end = scope_byte_start + full.end();
-                let start_pos = byte_offset_to_position(&text, abs_start);
-                let end_pos = byte_offset_to_position(&text, abs_end);
+                let start_pos = buffer.byte_to_position(abs_start);
+                let end_pos = buffer.byte_to_position(abs_end);
 
                 let mut groups = Vec::new();
                 for i in 0..caps.len() {
@@ -529,8 +513,8 @@ pub fn find_matches(buffer: &Buffer, opts: &FindMatchesOptions) -> Vec<FindMatch
                 }
                 let abs_start = scope_byte_start + m.start();
                 let abs_end = scope_byte_start + m.end();
-                let start_pos = byte_offset_to_position(&text, abs_start);
-                let end_pos = byte_offset_to_position(&text, abs_end);
+                let start_pos = buffer.byte_to_position(abs_start);
+                let end_pos = buffer.byte_to_position(abs_end);
 
                 results.push(FindMatch {
                     range: Range::new(start_pos, end_pos),
@@ -756,19 +740,86 @@ mod tests {
 
     #[test]
     fn byte_offset_position_multiline() {
-        let text = "abc\ndef\nghi";
-        assert_eq!(byte_offset_to_position(text, 0), pos(0, 0));
-        assert_eq!(byte_offset_to_position(text, 4), pos(1, 0));
-        assert_eq!(byte_offset_to_position(text, 8), pos(2, 0));
-        assert_eq!(byte_offset_to_position(text, 10), pos(2, 2));
+        let buf = Buffer::from_str("abc\ndef\nghi");
+        assert_eq!(buf.byte_to_position(0), pos(0, 0));
+        assert_eq!(buf.byte_to_position(4), pos(1, 0));
+        assert_eq!(buf.byte_to_position(8), pos(2, 0));
+        assert_eq!(buf.byte_to_position(10), pos(2, 2));
     }
 
     #[test]
     fn position_to_byte_offset_multiline() {
-        let text = "abc\ndef\nghi";
-        assert_eq!(position_to_byte_offset(text, pos(0, 0)), 0);
-        assert_eq!(position_to_byte_offset(text, pos(1, 0)), 4);
-        assert_eq!(position_to_byte_offset(text, pos(2, 2)), 10);
+        let buf = Buffer::from_str("abc\ndef\nghi");
+        assert_eq!(position_to_byte_offset(&buf, pos(0, 0)), 0);
+        assert_eq!(position_to_byte_offset(&buf, pos(1, 0)), 4);
+        assert_eq!(position_to_byte_offset(&buf, pos(2, 2)), 10);
+    }
+
+    #[test]
+    fn unicode_crlf_match_coordinates_round_trip() {
+        let mut buf = Buffer::from_str("\u{1f680} café\r\n\u{1f680} café");
+        let query = SearchQuery::literal("café");
+        let matches = find_all(&buf, &query);
+        assert_eq!(matches.len(), 2);
+        assert_eq!(matches[0].range, Range::new(pos(0, 2), pos(0, 6)));
+        assert_eq!(matches[1].range, Range::new(pos(1, 2), pos(1, 6)));
+        let edits = replace_all(&buf, &query, "tea");
+        buf.apply_edits(&edits);
+        assert_eq!(buf.text(), "\u{1f680} tea\r\n\u{1f680} tea");
+    }
+
+    #[test]
+    fn backward_search_preserves_real_word_boundaries() {
+        let opts = SearchOptions {
+            whole_word: true,
+            ..Default::default()
+        };
+        assert!(TextSearchEngine::find_prev("catfish", "cat", 3, &opts).is_none());
+        let query = SearchQuery {
+            whole_word: true,
+            ..SearchQuery::literal("cat")
+        };
+        assert!(find_previous(&Buffer::from_str("catfish"), &query, pos(0, 3)).is_none());
+        let opts = SearchOptions::default();
+        assert_eq!(
+            TextSearchEngine::find_prev("aé", "a", 2, &opts)
+                .unwrap()
+                .start,
+            0
+        );
+        assert!(TextSearchEngine::find_next("aé", "a", 4, &opts).is_none());
+    }
+
+    #[test]
+    fn whole_word_regex_alternation() {
+        let text = "catfish bobcat cat dog dogma hotdog";
+        let opts = SearchOptions {
+            whole_word: true,
+            regex: true,
+            ..Default::default()
+        };
+        let matches = TextSearchEngine::find_all(text, "cat|dog", &opts);
+        assert_eq!(
+            matches
+                .iter()
+                .map(|m| &text[m.start..m.end])
+                .collect::<Vec<_>>(),
+            vec!["cat", "dog"]
+        );
+        let buf = Buffer::from_str(text);
+        let query = SearchQuery {
+            whole_word: true,
+            is_regex: true,
+            ..SearchQuery::literal("cat|dog")
+        };
+        assert_eq!(find_all(&buf, &query).len(), 2);
+        let opts = FindMatchesOptions {
+            search_string: "cat|dog".into(),
+            is_regex: true,
+            word_separators: Some(" ".into()),
+            ..Default::default()
+        };
+        assert_eq!(find_matches(&buf, &opts).len(), 2);
     }
 
     // ── find_matches ────────────────────────────────────────────────────

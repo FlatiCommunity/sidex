@@ -287,6 +287,11 @@ impl Buffer {
         self.rope.char_to_byte(char_idx)
     }
 
+    /// Converts a byte offset from a search result to a buffer position.
+    pub(crate) fn byte_to_position(&self, byte_idx: usize) -> Position {
+        self.offset_to_position(self.rope.byte_to_char(byte_idx))
+    }
+
     /// Returns a `String` of the text in the given character range.
     ///
     /// # Panics
