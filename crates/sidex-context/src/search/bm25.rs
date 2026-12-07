@@ -298,33 +298,36 @@ fn tokenize_query(query: &str) -> Vec<String> {
 }
 
 fn split_camel_snake(word: &str, out: &mut Vec<String>) {
-    if word.contains('_') {
-        for part in word.split('_') {
-            if part.len() >= 2 {
-                out.push(part.to_lowercase());
-            }
+    for part in word.split('_') {
+        if part != word && part.len() >= 2 {
+            out.push(part.to_lowercase());
         }
-        return;
-    }
-
-    if !word.bytes().any(|b| b.is_ascii_uppercase()) {
-        return;
-    }
-
-    let bytes = word.as_bytes();
-    let mut start = 0;
-    for i in 1..bytes.len() {
-        if bytes[i].is_ascii_uppercase() && !bytes[i - 1].is_ascii_uppercase() {
-            let part = &word[start..i];
-            if part.len() >= 2 {
-                out.push(part.to_lowercase());
-            }
-            start = i;
+        if !part.bytes().any(|b| b.is_ascii_uppercase()) {
+            continue;
         }
-    }
-    let last = &word[start..];
-    if last.len() >= 2 && last != word {
-        out.push(last.to_lowercase());
+        let mut chars = part.char_indices().peekable();
+        let Some((_, mut previous)) = chars.next() else {
+            continue;
+        };
+        let mut start = 0;
+        while let Some((index, current)) = chars.next() {
+            // HTTPServer → HTTP + Server; getHTTPServer → get + HTTP + Server.
+            let acronym_end = previous.is_ascii_uppercase()
+                && chars
+                    .peek()
+                    .is_some_and(|(_, next)| next.is_ascii_lowercase());
+            if current.is_ascii_uppercase() && (!previous.is_ascii_uppercase() || acronym_end) {
+                let token = &part[start..index];
+                if token.len() >= 2 {
+                    out.push(token.to_lowercase());
+                }
+                start = index;
+            }
+            previous = current;
+        }
+        if start > 0 && part.len() - start >= 2 {
+            out.push(part[start..].to_lowercase());
+        }
     }
 }
 
@@ -519,7 +522,7 @@ mod tests {
     }
 
     #[test]
-    fn test_identifier_query_tokenization_is_case_insensitive() {
+    fn test_identifier_query_tokenization_normalizes_case_and_splits_acronyms() {
         assert_eq!(tokenize_query("getUser"), vec!["getuser", "get", "user"]);
         assert_eq!(
             tokenize_query("HTTP_SERVER"),
@@ -527,5 +530,53 @@ mod tests {
         );
         let index = Bm25Index::build(vec![make_chunk("HTTP_SERVER", "", "src/lib.rs")]);
         assert_eq!(index.search("server", 1).len(), 1);
+        assert_eq!(
+            tokenize_query("getHTTPServer"),
+            vec!["gethttpserver", "get", "http", "server"]
+        );
+        assert_eq!(
+            tokenize_query("getUser_ID"),
+            vec!["getuser_id", "getuser", "get", "user", "id"]
+        );
+        assert_eq!(
+            tokenize_query("HTTPServer"),
+            vec!["httpserver", "http", "server"]
+        );
+        let index = Bm25Index::build(vec![
+            make_chunk("getHTTPServer", "fn getHTTPServer() {}", "src/network.rs"),
+            make_chunk("unrelated", "fn unrelated() { server(); }", "src/lib.rs"),
+        ]);
+        assert_eq!(
+            index.search("http server", 1)[0].0.name.as_deref(),
+            Some("getHTTPServer")
+        );
+    }
+
+    #[test]
+    fn top_k_is_the_prefix_of_complete_ranked_results() {
+        let chunks = (0..100)
+            .map(|i| {
+                make_chunk(
+                    &format!("entry{i}"),
+                    &"shared ".repeat(i % 7 + 1),
+                    "src/lib.rs",
+                )
+            })
+            .collect();
+        let index = Bm25Index::build(chunks);
+        let full = index.search("shared", usize::MAX);
+        for limit in [0, 1, 2, 10, 25, 99, 100, 101] {
+            let actual: Vec<_> = index
+                .search("shared", limit)
+                .into_iter()
+                .map(|(chunk, score)| (&chunk.id, score))
+                .collect();
+            let expected: Vec<_> = full
+                .iter()
+                .take(limit)
+                .map(|(chunk, score)| (&chunk.id, *score))
+                .collect();
+            assert_eq!(actual, expected);
+        }
     }
 }
