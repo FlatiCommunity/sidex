@@ -1,9 +1,12 @@
+use super::settings::SettingsStore;
 use serde::Serialize;
-use sidex_text::diff::{compute_line_diff, LineDiff};
+use sidex_text::diff::{compute_line_diff_with_algorithm, DiffAlgorithm, LineDiff};
 use sidex_text::encoding::detect_encoding;
 use sidex_text::Buffer;
 use sidex_text::{detect_line_ending, line_ending_label, normalize_line_endings, LineEnding};
 use std::io::Read;
+use std::sync::Arc;
+use tauri::State;
 
 #[derive(Debug, Serialize)]
 pub struct FileSummary {
@@ -146,11 +149,26 @@ pub struct DiffLine {
 
 #[allow(clippy::needless_pass_by_value)]
 #[tauri::command]
-pub fn simple_diff(old_text: String, new_text: String) -> Vec<DiffLine> {
+pub fn simple_diff(
+    state: State<'_, Arc<SettingsStore>>,
+    old_text: String,
+    new_text: String,
+    algorithm: Option<DiffAlgorithm>,
+) -> Result<Vec<DiffLine>, String> {
+    let algorithm = match algorithm {
+        Some(algorithm) => algorithm,
+        None => state
+            .inner
+            .read()
+            .map_err(|e| e.to_string())?
+            .get::<DiffAlgorithm>("diffEditor.diffAlgorithm")
+            .unwrap_or_default(),
+    };
     let old_lines: Vec<&str> = old_text.lines().collect();
     let new_lines: Vec<&str> = new_text.lines().collect();
 
-    let diff = compute_line_diff(&old_lines, &new_lines);
+    let diff = compute_line_diff_with_algorithm(&old_lines, &new_lines, algorithm)
+        .map_err(str::to_owned)?;
 
     let mut result = Vec::new();
     for (line_number, entry) in diff.iter().enumerate() {
@@ -180,7 +198,7 @@ pub fn simple_diff(old_text: String, new_text: String) -> Vec<DiffLine> {
             }
         }
     }
-    result
+    Ok(result)
 }
 
 #[allow(clippy::needless_pass_by_value)]

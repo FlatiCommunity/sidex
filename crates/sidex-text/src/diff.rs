@@ -37,6 +37,104 @@ pub enum LineDiff {
     Modified(String, String),
 }
 
+/// Native diff algorithm; `advanced` is the existing Monaco settings value.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiffAlgorithm {
+    Legacy,
+    #[default]
+    #[serde(alias = "advanced")]
+    Optimized,
+}
+
+/// The legacy trace is deliberately bounded to avoid exhausting editor memory.
+const LEGACY_WORKING_MEMORY_LIMIT: usize = 64 * 1024 * 1024;
+
+fn legacy_myers_diff<T: PartialEq>(old: &[T], new: &[T]) -> Result<Vec<DiffChange>, &'static str> {
+    let (n, m) = (old.len(), new.len());
+    let max = n.checked_add(m).ok_or("legacy diff size overflow")?;
+    if max == 0 {
+        return Ok(Vec::new());
+    }
+    let width = max
+        .checked_mul(2)
+        .and_then(|v| v.checked_add(1))
+        .ok_or("legacy diff size overflow")?;
+    let row_bytes = width
+        .checked_mul(std::mem::size_of::<usize>())
+        .ok_or("legacy diff size overflow")?;
+    let max_rows = LEGACY_WORKING_MEMORY_LIMIT / row_bytes;
+    if max_rows < 2 {
+        return Err("legacy diff memory limit exceeded; use the advanced algorithm");
+    }
+    let mut v = vec![0usize; width];
+    let mut trace = Vec::new();
+    let offset = isize::try_from(max).map_err(|_| "legacy diff size overflow")?;
+
+    'search: for d in 0..=offset {
+        if trace.len() + 1 >= max_rows {
+            return Err("legacy diff memory limit exceeded; use the advanced algorithm");
+        }
+        trace.push(v.clone());
+        for k in (-d..=d).step_by(2) {
+            let idx = usize::try_from(k + offset).unwrap();
+            let mut x = if k == -d || (k != d && v[idx - 1] < v[idx + 1]) {
+                v[idx + 1]
+            } else {
+                v[idx - 1] + 1
+            };
+            let mut y = usize::try_from(isize::try_from(x).unwrap() - k).unwrap();
+            while x < n && y < m && old[x] == new[y] {
+                x += 1;
+                y += 1;
+            }
+            v[idx] = x;
+            if x >= n && y >= m {
+                break 'search;
+            }
+        }
+    }
+
+    let mut changes = Vec::new();
+    let (mut x, mut y) = (n, m);
+    for (d, row) in trace.iter().enumerate().skip(1).rev() {
+        let d = isize::try_from(d).unwrap();
+        let k = isize::try_from(x).unwrap() - isize::try_from(y).unwrap();
+        let idx = usize::try_from(k + offset).unwrap();
+        let prev_k = if k == -d || (k != d && row[idx - 1] < row[idx + 1]) {
+            k + 1
+        } else {
+            k - 1
+        };
+        let prev_x = row[usize::try_from(prev_k + offset).unwrap()];
+        let prev_y = usize::try_from(isize::try_from(prev_x).unwrap() - prev_k).unwrap();
+        while x > prev_x && y > prev_y {
+            x -= 1;
+            y -= 1;
+        }
+        changes.push(DiffChange {
+            original_start: prev_x,
+            original_length: x - prev_x,
+            modified_start: prev_y,
+            modified_length: y - prev_y,
+        });
+        (x, y) = (prev_x, prev_y);
+    }
+    changes.reverse();
+    Ok(merge_adjacent_changes(&changes))
+}
+
+fn diff_with_algorithm<T: PartialEq>(
+    old: &[T],
+    new: &[T],
+    algorithm: DiffAlgorithm,
+) -> Result<Vec<DiffChange>, &'static str> {
+    match algorithm {
+        DiffAlgorithm::Legacy => legacy_myers_diff(old, new),
+        DiffAlgorithm::Optimized => Ok(myers_diff(old, new)),
+    }
+}
+
 // ── Myers diff on generic slices ─────────────────────────────────────
 
 /// Core Myers diff on slices of equatable items.
@@ -103,15 +201,40 @@ pub fn compute_diff(original: &str, modified: &str) -> Vec<DiffChange> {
     myers_diff(&old_chars, &new_chars)
 }
 
+pub fn compute_diff_with_algorithm(
+    original: &str,
+    modified: &str,
+    algorithm: DiffAlgorithm,
+) -> Result<Vec<DiffChange>, &'static str> {
+    let old: Vec<char> = original.chars().collect();
+    let new: Vec<char> = modified.chars().collect();
+    diff_with_algorithm(&old, &new, algorithm)
+}
+
 /// Computes line-level diff changes between two sets of lines.
 pub fn compute_line_diff(original: &[&str], modified: &[&str]) -> Vec<LineDiff> {
-    let changes = myers_diff(original, modified);
+    line_diff_from_changes(original, modified, &myers_diff(original, modified))
+}
 
+pub fn compute_line_diff_with_algorithm(
+    original: &[&str],
+    modified: &[&str],
+    algorithm: DiffAlgorithm,
+) -> Result<Vec<LineDiff>, &'static str> {
+    let changes = diff_with_algorithm(original, modified, algorithm)?;
+    Ok(line_diff_from_changes(original, modified, &changes))
+}
+
+fn line_diff_from_changes(
+    original: &[&str],
+    modified: &[&str],
+    changes: &[DiffChange],
+) -> Vec<LineDiff> {
     let mut result = Vec::new();
     let mut orig_idx: usize = 0;
     let mut mod_idx: usize = 0;
 
-    for change in &changes {
+    for change in changes {
         // Equal lines before this change
         while orig_idx < change.original_start && mod_idx < change.modified_start {
             result.push(LineDiff::Equal(original[orig_idx].to_string()));
@@ -318,6 +441,27 @@ mod tests {
     }
 
     #[test]
+    fn legacy_budget_and_algorithm_selection() {
+        let old = vec!["old"; 4_096];
+        let new = vec!["new"; 4_096];
+        assert!(compute_line_diff_with_algorithm(&old, &new, DiffAlgorithm::Legacy).is_err());
+        assert_eq!(
+            compute_line_diff_with_algorithm(&old, &new, DiffAlgorithm::Optimized)
+                .unwrap()
+                .len(),
+            old.len()
+        );
+        assert_eq!(
+            serde_json::from_str::<DiffAlgorithm>("\"advanced\"").unwrap(),
+            DiffAlgorithm::Optimized
+        );
+        assert_eq!(
+            serde_json::from_str::<DiffAlgorithm>("\"legacy\"").unwrap(),
+            DiffAlgorithm::Legacy
+        );
+    }
+
+    #[test]
     fn diff_reconstructs_small_sequences_with_minimal_edit_distance() {
         let inputs: Vec<Vec<char>> = (0..=5)
             .flat_map(|len| {
@@ -336,42 +480,48 @@ mod tests {
             .collect();
         for old in &inputs {
             for new in &inputs {
-                let changes = myers_diff(old, new);
-                let mut reconstructed = Vec::new();
-                let mut old_pos = 0;
-                let mut new_pos = 0;
-                let mut distance = 0;
-                for change in changes {
-                    assert_eq!(
-                        &old[old_pos..change.original_start],
-                        &new[new_pos..change.modified_start],
-                        "old={old:?}, new={new:?}, change={change:?}"
-                    );
-                    reconstructed.extend_from_slice(&old[old_pos..change.original_start]);
-                    new_pos = change.modified_start + change.modified_length;
-                    old_pos = change.original_start + change.original_length;
-                    reconstructed.extend_from_slice(&new[change.modified_start..new_pos]);
-                    distance += change.original_length + change.modified_length;
-                }
-                reconstructed.extend_from_slice(&old[old_pos..]);
-                assert_eq!(&reconstructed, new);
-
-                // Независимое динамическое программирование для расстояния insert/delete.
-                let mut row: Vec<usize> = (0..=new.len()).collect();
-                for (i, a) in old.iter().enumerate() {
-                    let mut diagonal = row[0];
-                    row[0] = i + 1;
-                    for (j, b) in new.iter().enumerate() {
-                        let above = row[j + 1];
-                        row[j + 1] = if a == b {
-                            diagonal
-                        } else {
-                            1 + above.min(row[j])
-                        };
-                        diagonal = above;
+                for algorithm in [DiffAlgorithm::Legacy, DiffAlgorithm::Optimized] {
+                    let changes = diff_with_algorithm(old, new, algorithm).unwrap();
+                    let mut reconstructed = Vec::new();
+                    let mut old_pos = 0;
+                    let mut new_pos = 0;
+                    let mut distance = 0;
+                    for change in changes {
+                        assert_eq!(
+                            &old[old_pos..change.original_start],
+                            &new[new_pos..change.modified_start],
+                            "old={old:?}, new={new:?}, change={change:?}"
+                        );
+                        reconstructed.extend_from_slice(&old[old_pos..change.original_start]);
+                        new_pos = change.modified_start + change.modified_length;
+                        old_pos = change.original_start + change.original_length;
+                        reconstructed.extend_from_slice(&new[change.modified_start..new_pos]);
+                        distance += change.original_length + change.modified_length;
                     }
+                    reconstructed.extend_from_slice(&old[old_pos..]);
+                    assert_eq!(&reconstructed, new);
+
+                    // Независимое динамическое программирование для расстояния insert/delete.
+                    let mut row: Vec<usize> = (0..=new.len()).collect();
+                    for (i, a) in old.iter().enumerate() {
+                        let mut diagonal = row[0];
+                        row[0] = i + 1;
+                        for (j, b) in new.iter().enumerate() {
+                            let above = row[j + 1];
+                            row[j + 1] = if a == b {
+                                diagonal
+                            } else {
+                                1 + above.min(row[j])
+                            };
+                            diagonal = above;
+                        }
+                    }
+                    assert_eq!(
+                        distance,
+                        row[new.len()],
+                        "old={old:?}, new={new:?}, algorithm={algorithm:?}"
+                    );
                 }
-                assert_eq!(distance, row[new.len()], "old={old:?}, new={new:?}");
             }
         }
     }

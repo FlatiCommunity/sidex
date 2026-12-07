@@ -34,6 +34,7 @@ fn ins(m: &mut Map<String, Value>, key: &str, value: Value) {
 #[allow(clippy::too_many_lines)]
 fn add_editor_defaults(m: &mut Map<String, Value>) {
     ins(m, "editor.fontSize", json!(14));
+    ins(m, "diffEditor.diffAlgorithm", json!("advanced"));
     ins(
         m,
         "editor.fontFamily",
